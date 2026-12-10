@@ -1,0 +1,438 @@
+# Link! Like! LoveLive! / Hasunosora Girls' High School knowledge, shared by every Hasunosora
+# program.
+#
+# This holds only what is true of the franchise itself — vocabulary and glossary. Show-specific
+# framing (prompt, corners, cast) belongs in the profile for that show:
+#
+#   hasu/base
+#    └── hasu/withmeets   the members' own 3D livestreams in the Link! Like! LoveLive! app
+#
+# English forms follow the Hasu-KO fan translation of the activity records (the most-read English
+# for the story), counted over every translated part in hasu-web-reader: Cerise Bouquet 98,
+# Mira-Cra Park! 80, Rindo Festival 98, Izumin 49, -senpai 1617. Nothing here should mention a
+# specific program.
+
+prompt = """
+Hasunosora translation rules — these hold for any Link! Like! LoveLive! program:
+1. Keep Japanese honorifics on names (-senpai, -chan, -san, -sensei), the way the fan translations of the activity records do: "Kosuzu-chan", "Kaho-senpai". Never translate 先輩 as "senior" when it follows a name.
+2. Names are in Western order (given name, family name): 日野下花帆 = Kaho Hinoshita. Members usually call each other by given name or nickname; keep the nickname (いずみん → Izumin, るりちゃん → Ruri-chan, さやかちゃん → Sayaka-chan).
+3. Unit names are fixed and never quoted: Cerise Bouquet (スリーズブーケ), DOLLCHESTRA, Mira-Cra Park! (みらくらぱーく！, keep the exclamation mark), Edel Note. Song titles go in double quotes and must be the official English title from the glossary, exactly (capitalization and punctuation included: "Fanfare!!!", "I Do Me!", "BLAST!!"). The transcript often writes a title by sound or slightly wrong (七度五分のファンタジー is "37.5℃ no Fantasy", 曖昧メーデー is "I My Mayday"): when a quoted or 『』 title sounds like a glossary song, use that song's English title. Only if no song matches, romanize it rather than guess a translation.
+4. 期 for a generation of the club is "term" in ordinals: 103期 = "the 103rd term", 104期生 = "104th-term students". 部長 is "club president".
+5. Preserve third-person self-reference: when a member refers to herself by name (姫芽はね…), keep it ("Hime thinks...") — it is a character speech pattern, not a mistake.
+6. Fan-facing words: the fans are 皆さん / みんな ("everyone"); コメント are chat comments; ギフト are gifts sent in the app. Do not invent a fandom name.
+"""
+
+vocab = [
+    # --- Members (Hasunosora School Idol Club) ---
+    "乙宗梢",
+    "夕霧綴理",
+    "藤島慈",
+    "日野下花帆",
+    "村野さやか",
+    "大沢瑠璃乃",
+    "百生吟子",
+    "徒町小鈴",
+    "安養寺姫芽",
+    "桂城泉",
+    "セラス 柳田 リリエンフェルト",
+    "大賀美沙知",
+
+    # --- Nicknames ---
+    "いずみん",
+    "セラス",
+    "さやかちゃん",
+    "るりちゃん",
+    "めぐちゃん",
+    "こずえ",
+    "つづり",
+    "かほ",
+
+    # --- Units ---
+    "スリーズブーケ",
+    "DOLLCHESTRA",
+    "みらくらぱーく！",
+    "Edel Note",
+    "蓮ノ三連華",
+    "小三角",
+    "Ruri&To",
+    "PRINCEε>ε>",
+
+    # --- School and club ---
+    "蓮ノ空女学院",
+    "蓮ノ空",
+    "スクールアイドルクラブ",
+    "スクールアイドル",
+    "ラブライブ！",
+    "部長",
+    "金沢",
+
+    # --- The app and its events ---
+    "Link！Like！ラブライブ！",
+    "リンクラ",
+    "With×MEETS",
+    "Fes×LIVE",
+    "活動記録",
+    "撫子祭",
+    "竜胆祭",
+    # --- Song titles (llernote, series 6): after everything above, so a vocab limit keeps the names first.
+    # Gemini only sees them all with AUTOSUB_GEMINI_VOCAB_LIMIT >= 210 (withmeets_subs.py sets 250).
+    "Dream Believers",
+    "On your mark",
+    "水彩世界",
+    "AWOKE",
+    "ド！ド！ド！",
+    "永遠のEuphoria",
+    "Reflection in the mirror",
+    "フォーチュンムービー",
+    "Mix shake!!",
+    "Sparkly Spot",
+    "ツキマカセ",
+    "希望的プリズム",
+    "スケイプゴート",
+    "謳歌爛漫",
+    "Holiday∞Holiday",
+    "Tragic Drops",
+    "DEEPNESS",
+    "Kawaii no susume",
+    "ジブンダイアリー",
+    "眩耀夜行",
+    "Mirage Voyage",
+    "ハクチューアラモード",
+    "残陽",
+    "青春の輪郭",
+    "Yup! Yup! Yup!",
+    "夏めきペイン",
+    "ココン東西",
+    "Dear my future",
+    "パラレルダンサー",
+    "明日の空の僕たちへ",
+    "Legato",
+    "素顔のピクセル",
+    "千変万華",
+    "シュガーメルト",
+    "Take It Over",
+    "KNOT",
+    "飴色",
+    "アイデンティティ",
+    "ノンフィクションヒーローショー",
+    "天才なのかもしれない",
+    "異次元★♥BIGBANG",
+    "Trick ＆ Cute",
+    "ツバサ・ラ・リベルテ",
+    "Link to the FUTURE",
+    "青とシャボン",
+    "ミルク",
+    "Special Thanks",
+    "ハッピー至上主義！",
+    "Pleasure Feather",
+    "Colorfulness",
+    "BANG YOU グラビティ",
+    "以心☆電信",
+    "マハラジャンボリー",
+    "抱きしめる花びら",
+    "STEP UP !",
+    "アオクハルカ",
+    "レディバグ",
+    "みらくりえーしょん",
+    "365 Days",
+    "Bloom the smile, Bloom the dream!",
+    "月夜見海月",
+    "Proof",
+    "Bring the LOVE！",
+    "ファンファーレ！！！",
+    "ジョーショーキリュー",
+    "バアドケージ",
+    "ハナムスビ",
+    "Now or Never",
+    "KEY of Like！",
+    "AURORA FLOWER",
+    "ゲッカビジン",
+    "全方位キュン♡",
+    "かくれんぼしよう",
+    "ユメワズライ",
+    "Chu! Chocolate",
+    "COMPASS",
+    "レム",
+    "恥は人生のかきすて",
+    "おいでよ！石川大観光",
+    "恋景色昭和ロマン",
+    "ベジ・ラブ・ルー",
+    "マハラジャンボリーⅡ",
+    "Love it! Wonderful Trip!",
+    "アステリズム",
+    "いつでも、いつまでも",
+    "いったん",
+    "Edelied",
+    "Celebration!",
+    "アンペア",
+    "WAWO!",
+    "Hello, new dream!",
+    "Retrofuture",
+    "天地黎明",
+    "チリコンカン",
+    "be proud",
+    "幸せのリボン",
+    "やっぱ天使！",
+    "37.5℃のファンタジー",
+    "アイマイメーデー",
+    "BLAST!!",
+    "十六夜セレーネ",
+    "アイドゥーミー！",
+    "とーひょー☆スター！",
+    "フルーツパンチ",
+    "My Lucky Clover",
+    "太陽であれ！",
+    "diamondz",
+    "Very! Very! COCO夏っ",
+    "可惜夜花火",
+    "ブルウモーメント",
+    "フュージョンクラスト",
+    "ニャオシグニャル",
+    "ハートにQ",
+    "片翼のトリバガ",
+    "ドライブ・スペード・クレイジー",
+    "平成ギャルズ!!!!",
+    "ちょ、尊いLOVE",
+    "IcHiGo milK love",
+    "Nεw Black",
+    "乙女詞華集",
+    "バイタルサイン",
+    "ガランドFlash",
+    "シアター生き様",
+    "Runway",
+    "はじまりの羽音",
+    "チャーミングな花束を！",
+    "Berry Merry Go Round",
+    "フリジア",
+    "咲かnow!",
+    "PANAI☆",
+    "Echoes Beyond",
+    "JOKER.",
+    "Hip, hip, hooray!",
+    "令嬢モブ！",
+    "Sayo-Shigure",
+    "リブウト",
+    "トモダチになれる場所",
+    "不思議と君とライブラリー",
+    "アイシイ",
+    "EdelinieN",
+    "金沢片恋慕",
+    "アンブレラ",
+    "センパイ",
+    "ミアモーレ・ミーアキャット",
+    "A出るノート",
+    "一生に夢が咲くように",
+    "雪舞う空と二秒の永遠",
+    "今、過去、未来の三原色",
+    "ハナ咲けばユメ駆ける",
+    "光の中で花咲いて",
+    "プレイリスト/「あの日」",
+    "Bless you!",
+    "ミジンコトランスフォーメーション",
+    "ペレニアル",
+    "おいでよ！石川大観光Ⅱ",
+    "ぱやっぱ♪リズミックハート",
+    "女王の椅子",
+    "全部、春風になった",
+    "繋いだ今日の僕たちより",
+    "ソレイユスマイル",
+    "百億年分のしあわせ",
+    "ハロめぐ讃歌",
+    "NEXT CARD",
+]
+
+[glossary]
+"蓮ノ空" = "Hasunosora"
+"蓮ノ空女学院" = "Hasunosora Girls' High School"
+"スクールアイドルクラブ" = "School Idol Club"
+"スリーズブーケ" = "Cerise Bouquet"
+"みらくらぱーく！" = "Mira-Cra Park!"
+"みらくらぱーく" = "Mira-Cra Park!"
+"部長" = "club president"
+"活動記録" = "activity records"
+"撫子祭" = "Nadeshiko Festival"
+"竜胆祭" = "Rindo Festival"
+"リンクラ" = "Link! Like!"
+"いずみん" = "Izumin"
+"日野下花帆" = "Kaho Hinoshita"
+"村野さやか" = "Sayaka Murano"
+"大沢瑠璃乃" = "Rurino Osawa"
+"乙宗梢" = "Kozue Otomune"
+"夕霧綴理" = "Tsuzuri Yugiri"
+"藤島慈" = "Megumi Fujishima"
+"百生吟子" = "Ginko Momose"
+"徒町小鈴" = "Kosuzu Kachimachi"
+"安養寺姫芽" = "Hime Anyoji"
+"桂城泉" = "Izumi Katsuragi"
+"セラス 柳田 リリエンフェルト" = "Ceras Yanagida Lilienfeld"
+"大賀美沙知" = "Sachi Ogami"
+
+# --- Song titles (official English, from llernote's song database data/song-info.json, series 6) ---
+# Gemini often writes a title by sound (七度五分 for 37.5℃, ツキマカゼ for ツキマカセ); those spellings follow the official ones.
+"Dream Believers" = "Dream Believers"
+"On your mark" = "On your mark"
+"水彩世界" = "Suisai Sekai"
+"AWOKE" = "AWOKE"
+"ド！ド！ド！" = "Do! Do! Do!"
+"永遠のEuphoria" = "Eien no Euphoria"
+"Reflection in the mirror" = "Reflection in the mirror"
+"フォーチュンムービー" = "Fortune Movie"
+"Mix shake!!" = "Mix shake!!"
+"Sparkly Spot" = "Sparkly Spot"
+"ツキマカセ" = "Tsukimakase"
+"希望的プリズム" = "Kibouteki Prism"
+"スケイプゴート" = "Scapegoat"
+"謳歌爛漫" = "Ouka Ranman"
+"Holiday∞Holiday" = "Holiday∞Holiday"
+"Tragic Drops" = "Tragic Drops"
+"DEEPNESS" = "DEEPNESS"
+"Kawaii no susume" = "Kawaii no susume"
+"ジブンダイアリー" = "Jibun Diary"
+"眩耀夜行" = "Genyou Yakou"
+"Mirage Voyage" = "Mirage Voyage"
+"ハクチューアラモード" = "Hakuchuu à la Mode"
+"残陽" = "Zanyou"
+"青春の輪郭" = "Seishun no Rinkaku"
+"Yup! Yup! Yup!" = "Yup! Yup! Yup!"
+"夏めきペイン" = "Natsumeki Pain"
+"ココン東西" = "Kokon Touzai"
+"Dear my future" = "Dear my future"
+"パラレルダンサー" = "Parallel Dancer"
+"明日の空の僕たちへ" = "Asu no Sora no Bokutachi e"
+"Legato" = "Legato"
+"素顔のピクセル" = "Sugao no Pixel"
+"千変万華" = "Senpen Banka"
+"シュガーメルト" = "Sugar Melt"
+"Take It Over" = "Take It Over"
+"KNOT" = "KNOT"
+"飴色" = "Ameiro"
+"アイデンティティ" = "Identity"
+"ノンフィクションヒーローショー" = "Nonfiction Hero Show"
+"天才なのかもしれない" = "Tensai Nano Kamo Shirenai"
+"異次元★♥BIGBANG" = "Ijigen★♥BIGBANG"
+"Trick ＆ Cute" = "Trick & Cute"
+"ツバサ・ラ・リベルテ" = "Tsubasa・La・Liberte"
+"Link to the FUTURE" = "Link to the FUTURE"
+"青とシャボン" = "Ao to Shabon"
+"ミルク" = "Milk"
+"Special Thanks" = "Special Thanks"
+"ハッピー至上主義！" = "Happy Shijou Shugi!"
+"Pleasure Feather" = "Pleasure Feather"
+"Colorfulness" = "Colorfulness"
+"BANG YOU グラビティ" = "BANG YOU Gravity"
+"以心☆電信" = "Ishin☆Denshin"
+"マハラジャンボリー" = "Mahara Jamboree"
+"抱きしめる花びら" = "Dakishimeru Hanabira"
+"STEP UP !" = "STEP UP!"
+"アオクハルカ" = "Aoku Haruka"
+"レディバグ" = "Ladybug"
+"みらくりえーしょん" = "Mira-Creation"
+"365 Days" = "365 Days"
+"Bloom the smile, Bloom the dream!" = "Bloom the smile, Bloom the dream!"
+"月夜見海月" = "Tsukuyomi Kurage"
+"Proof" = "Proof"
+"Bring the LOVE！" = "Bring the LOVE!"
+"ファンファーレ！！！" = "Fanfare!!!"
+"ジョーショーキリュー" = "Joushou Kiryuu"
+"バアドケージ" = "Birdcage"
+"ハナムスビ" = "Hanamusubi"
+"Now or Never" = "Now or Never"
+"KEY of Like！" = "KEY of Like!"
+"AURORA FLOWER" = "AURORA FLOWER"
+"ゲッカビジン" = "Gekka Bijin"
+"全方位キュン♡" = "Zenhoui Kyun♡"
+"かくれんぼしよう" = "Kakurenbo Shiyou"
+"ユメワズライ" = "Yume Wazurai"
+"Chu! Chocolate" = "Chu! Chocolate"
+"COMPASS" = "COMPASS"
+"レム" = "Rem"
+"恥は人生のかきすて" = "Haji wa Jinsei no Kakisute"
+"おいでよ！石川大観光" = "Oide yo! Ishikawa Daikankou"
+"恋景色昭和ロマン" = "Koigeshiki Shouwa Roman"
+"ベジ・ラブ・ルー" = "Veggie・Love・Roux"
+"マハラジャンボリーⅡ" = "Mahara Jamboree II"
+"Love it! Wonderful Trip!" = "Love it! Wonderful Trip!"
+"アステリズム" = "Asterism"
+"いつでも、いつまでも" = "Itsudemo, Itsumademo"
+"いったん" = "Ittan"
+"Edelied" = "Edelied"
+"Celebration!" = "Celebration!"
+"アンペア" = "Ampere"
+"WAWO!" = "WAWO!"
+"Hello, new dream!" = "Hello, new dream!"
+"Retrofuture" = "Retrofuture"
+"天地黎明" = "Tenchi Reimei"
+"チリコンカン" = "Chili Con Carne"
+"be proud" = "Be proud"
+"幸せのリボン" = "Shiawase no Ribbon"
+"やっぱ天使！" = "Yappa Tenshi!"
+"37.5℃のファンタジー" = "37.5℃ no Fantasy"
+"アイマイメーデー" = "I My Mayday"
+"BLAST!!" = "BLAST!!"
+"十六夜セレーネ" = "Izayoi Selene"
+"アイドゥーミー！" = "I Do Me!"
+"とーひょー☆スター！" = "Tohyo☆Star!"
+"フルーツパンチ" = "Fruit Punch"
+"My Lucky Clover" = "My Lucky Clover"
+"太陽であれ！" = "Taiyou de Are!"
+"diamondz" = "Diamondz"
+"Very! Very! COCO夏っ" = "Very! Very! COCO Natsu"
+"可惜夜花火" = "Atarayo Hanabi"
+"ブルウモーメント" = "Blue Moment"
+"フュージョンクラスト" = "Fusion Crust"
+"ニャオシグニャル" = "Nyao Signyal"
+"ハートにQ" = "Heart ni Q"
+"片翼のトリバガ" = "Henyoku no Toribaga"
+"ドライブ・スペード・クレイジー" = "Drive・Spade・Crazy"
+"平成ギャルズ!!!!" = "Heisei Galz!!!!"
+"ちょ、尊いLOVE" = "Cho, Toutoi LOVE"
+"IcHiGo milK love" = "IcHiGo milK love"
+"Nεw Black" = "Nεw Black"
+"乙女詞華集" = "Otome Anthology"
+"バイタルサイン" = "Vital Sign"
+"ガランドFlash" = "Garando Flash"
+"シアター生き様" = "Theater Ikizama"
+"Runway" = "Runway"
+"はじまりの羽音" = "Hajimari no Hane Oto"
+"チャーミングな花束を！" = "Charming na Hanataba o!"
+"Berry Merry Go Round" = "Berry Merry Go Round"
+"フリジア" = "Freesia"
+"咲かnow!" = "Saka now!"
+"PANAI☆" = "PANAI☆"
+"Echoes Beyond" = "Echoes Beyond"
+"JOKER." = "JOKER."
+"Hip, hip, hooray!" = "Hip, hip, hooray!"
+"令嬢モブ！" = "Reijou Mob!"
+"Sayo-Shigure" = "Sayo-Shigure"
+"リブウト" = "Reboot"
+"トモダチになれる場所" = "Tomodachi ni Nareru Basho"
+"不思議と君とライブラリー" = "Fushigi to Kimi to Library"
+"アイシイ" = "Aishii"
+"EdelinieN" = "EdelinieN"
+"金沢片恋慕" = "Kanazawa Katarenbo"
+"アンブレラ" = "Umbrella"
+"センパイ" = "Senpai"
+"ミアモーレ・ミーアキャット" = "Mi Amor・Meerkat"
+"A出るノート" = "A Deru Note"
+"一生に夢が咲くように" = "Hitoyo ni Yume ga Saku You ni"
+"雪舞う空と二秒の永遠" = "Yuki Mau Sora to Nibyou no Eien"
+"今、過去、未来の三原色" = "Ima, Kako, Mirai no Sangenshoku"
+"ハナ咲けばユメ駆ける" = "Hana Sakeba Yume Kakeru"
+"光の中で花咲いて" = "Hikari no Naka de Hana Saite"
+"プレイリスト/「あの日」" = "Playlist / \"Ano Hi\""
+"Bless you!" = "Bless you!"
+"ミジンコトランスフォーメーション" = "Mijinko Transformation"
+"ペレニアル" = "Perennial"
+"おいでよ！石川大観光Ⅱ" = "Oide yo! Ishikawa Daikankou II"
+"ぱやっぱ♪リズミックハート" = "Payappa Rhythmic Heart"
+"女王の椅子" = "Joou no Isu"
+"全部、春風になった" = "Zenbu, Harukaze ni Natta"
+"繋いだ今日の僕たちより" = "Tsunaida Kyou no Bokutachi Yori"
+"ソレイユスマイル" = "Soleil Smile"
+"百億年分のしあわせ" = "Hyaku Okunen Bun no Shiawase"
+"ハロめぐ讃歌" = "Hello Megu Sanka"
+"NEXT CARD" = "NEXT CARD"
+"曖昧メーデー" = "I My Mayday"
+"七度五分のファンタジー" = "37.5℃ no Fantasy"
+"アイズミー" = "I Do Me!"
+"ツキマカゼ" = "Tsukimakase"

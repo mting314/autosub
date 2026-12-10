@@ -1,0 +1,22 @@
+extends = ["hasu/base"]
+
+prompt = """
+Fes×LIVE is the Hasunosora School Idol Club's concert inside the Link! Like! LoveLive! app: the members perform as live 3D models on a stage, with MC segments between the songs where they talk to the audience and to each other. The speakers are the CHARACTERS themselves, in character — not voice actors. When a member says "I", she means the character.
+
+Who is on THIS stage is supplied separately, in the "Speakers in this recording" list; a concert can have the whole club (up to 11 members). Names in a line are usually someone being addressed or introduced, not the speaker.
+
+Keep the register of a live concert MC: energetic, warm, addressed to the audience ("Everyone!", "Thank you!"). Song introductions ("聞いてください、○○") become "Please listen: "○○"" with the official title from the glossary. Calls and responses with the audience stay short and natural.
+"""
+
+vocab = [
+    "Fes×LIVE",
+    "MC",
+    "アンコール",
+    "セットリスト",
+]
+
+[glossary]
+"アンコール" = "encore"
+
+# Same as hasu/withmeets: no cast here, the speaker map is generated per live from the archive's
+# character list (hasu-web-reader's scripts/withmeets_subs.py), naming the characters themselves.
