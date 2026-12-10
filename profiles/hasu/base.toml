@@ -268,7 +268,7 @@ vocab = [
 "大賀美沙知" = "Sachi Ogami"
 
 # --- Song titles (official English, from llernote's song database data/song-info.json, series 6) ---
-# Gemini often writes a title by sound (七度五分 for 37.5℃, ブラスター for BLAST!!); those spellings follow the official ones.
+# Gemini often writes a title by sound (七度五分 for 37.5℃, ツキマカゼ for ツキマカセ); those spellings follow the official ones.
 "Dream Believers" = "Dream Believers"
 "On your mark" = "On your mark"
 "水彩世界" = "Suisai Sekai"
@@ -434,6 +434,5 @@ vocab = [
 "NEXT CARD" = "NEXT CARD"
 "曖昧メーデー" = "I My Mayday"
 "七度五分のファンタジー" = "37.5℃ no Fantasy"
-"ブラスター" = "BLAST!!"
 "アイズミー" = "I Do Me!"
 "ツキマカゼ" = "Tsukimakase"
