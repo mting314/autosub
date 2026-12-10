@@ -65,15 +65,26 @@ def _make_client(project_id: str, location: str) -> genai.Client:
     return genai.Client(vertexai=True, project=project_id, location=location, http_options=http_options)
 
 
+def _status(exc: Exception) -> int | None:
+    """The HTTP status of a google-genai APIError (its `code`), else None."""
+    code = getattr(exc, "code", None)
+    return code if isinstance(code, int) else None
+
+
 def _is_billing(exc: Exception) -> bool:
     """402: the key's project bills by prepaid credit and has none left (not a free-tier key)."""
-    text = str(exc)
-    return text.startswith("402") or "'code': 402" in text or "prepayment credits" in text
+    status = _status(exc)
+    return status == 402 or (status is None and "prepayment credits" in str(exc))
 
 
 def _is_rate_limit(exc: Exception) -> bool:
-    text = str(exc)
-    return not _is_billing(exc) and ("429" in text or "RESOURCE_EXHAUSTED" in text)
+    """429 / RESOURCE_EXHAUSTED, by the error's status rather than any "429" in its message."""
+    if _is_billing(exc):
+        return False
+    status = _status(exc)
+    if status is not None:
+        return status == 429
+    return "RESOURCE_EXHAUSTED" in str(exc)
 
 
 def _is_daily_quota(exc: Exception) -> bool:
