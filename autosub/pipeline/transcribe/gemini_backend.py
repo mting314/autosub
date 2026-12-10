@@ -65,9 +65,15 @@ def _make_client(project_id: str, location: str) -> genai.Client:
     return genai.Client(vertexai=True, project=project_id, location=location, http_options=http_options)
 
 
+def _is_billing(exc: Exception) -> bool:
+    """402: the key's project bills by prepaid credit and has none left (not a free-tier key)."""
+    text = str(exc)
+    return text.startswith("402") or "'code': 402" in text or "prepayment credits" in text
+
+
 def _is_rate_limit(exc: Exception) -> bool:
     text = str(exc)
-    return "429" in text or "RESOURCE_EXHAUSTED" in text
+    return not _is_billing(exc) and ("429" in text or "RESOURCE_EXHAUSTED" in text)
 
 
 def _is_daily_quota(exc: Exception) -> bool:
@@ -496,6 +502,11 @@ def _transcribe_chunk_with_retries(
             ]
         except Exception as exc:
             last_exc = exc
+            if _is_billing(exc):
+                raise GeminiDailyQuotaError(
+                    f"Gemini chunk {chunk_idx + 1}: the API key's project is out of prepaid credit ({exc}). "
+                    "Use a key from a project without billing (free tier) or add credit."
+                ) from exc
             if _is_daily_quota(exc):
                 raise GeminiDailyQuotaError(
                     f"Gemini chunk {chunk_idx + 1}: daily request quota used up ({exc}). "
