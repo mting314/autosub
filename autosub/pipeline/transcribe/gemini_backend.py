@@ -32,15 +32,25 @@ CHUNK_REQUEST_TIMEOUT_MS = 180_000
 
 # With GEMINI_API_KEY set, chunks go to the Gemini Developer API (an AI Studio key, whose free tier
 # covers the Flash models) instead of Vertex AI. The free tier's per-minute caps are low, so its
-# concurrency and rate-limit patience are separate knobs.
+# concurrency (_max_concurrent_chunks) and rate-limit patience are separate knobs.
 GEMINI_API_KEY_ENV = "GEMINI_API_KEY"
-MAX_CONCURRENT_GEMINI_CHUNKS = int(os.environ.get("AUTOSUB_GEMINI_CONCURRENCY", "6"))
+MAX_CONCURRENT_GEMINI_CHUNKS = 6
+FREE_TIER_CONCURRENT_CHUNKS = 2
 MAX_CHUNK_ATTEMPTS = 3
 # A 429 (per-minute cap) is retried after a minute, up to this many times, without spending the
 # ordinary attempts. A daily cap ("per day" in the message) isn't retried: rerun tomorrow, finished
 # chunks are checkpointed.
 MAX_RATE_LIMIT_WAITS = int(os.environ.get("AUTOSUB_GEMINI_RATE_LIMIT_WAITS", "10"))
 RATE_LIMIT_WAIT_SECONDS = 65.0
+
+
+def _max_concurrent_chunks() -> int:
+    """AUTOSUB_GEMINI_CONCURRENCY, else 2 with an API key (low per-minute caps) or 6 on Vertex. Read at
+    call time, after .env is loaded."""
+    raw = os.environ.get("AUTOSUB_GEMINI_CONCURRENCY", "").strip()
+    if raw:
+        return max(1, int(raw))
+    return FREE_TIER_CONCURRENT_CHUNKS if os.environ.get(GEMINI_API_KEY_ENV, "").strip() else MAX_CONCURRENT_GEMINI_CHUNKS
 
 
 class GeminiDailyQuotaError(RuntimeError):
@@ -596,7 +606,7 @@ def transcribe_file(
             _extract_mp3_chunk(audio_path, start, end, mp3_path)
             chunk_jobs.append((idx, start, end, mp3_path))
 
-        max_workers = min(MAX_CONCURRENT_GEMINI_CHUNKS, max(1, len(chunk_jobs)))
+        max_workers = min(_max_concurrent_chunks(), max(1, len(chunk_jobs)))
         if chunk_jobs:
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
                 futures = {
