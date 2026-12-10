@@ -305,7 +305,10 @@ def _build_chunk_prompt(
 
     vocab_block = ""
     if vocabulary:
-        terms = ", ".join(vocabulary[:100])
+        # AUTOSUB_GEMINI_VOCAB_LIMIT (default 100): a profile with a long list of names (a franchise's
+        # song titles) raises it so Gemini spells them as written rather than by sound.
+        limit = int(os.environ.get("AUTOSUB_GEMINI_VOCAB_LIMIT", "100") or 100)
+        terms = ", ".join(vocabulary[:limit])
         vocab_block = f"Domain vocabulary / spellings to preserve when spoken: {terms}.\n"
 
     extra_blocks = ""
