@@ -27,6 +27,9 @@ class TranscriptionMetadata(BaseModel):
     backend: Literal["chirp_2", "chirp_3", "whisperx", "gemini"] | None = None
     language: str | None = None
     model: str | None = None
+    # Tokens the backend reported (gemini): prompt, output, thoughts, plus chunks it couldn't count
+    # (loaded from checkpoints written before usage was recorded).
+    usage: dict[str, int] | None = None
 
 
 class TranscriptionResult(BaseModel):

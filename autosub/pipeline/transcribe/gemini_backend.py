@@ -364,9 +364,11 @@ def _call_gemini_stream(
     prompt: str,
     chunk_duration: float,
     annotated: bool = False,
+    usage: dict[str, int] | None = None,
 ) -> list[_AnnotatedUtteranceSchema]:
     schema = _AnnotatedTranscriptChunkSchema if annotated else _TranscriptChunkSchema
     parts: list[str] = []
+    usage_meta = None
     for chunk in client.models.generate_content_stream(
         model=model_name,
         contents=[
@@ -382,6 +384,12 @@ def _call_gemini_stream(
     ):
         if chunk.text:
             parts.append(chunk.text)
+        if getattr(chunk, "usage_metadata", None) is not None:
+            usage_meta = chunk.usage_metadata
+    if usage is not None and usage_meta is not None:
+        usage["prompt"] = int(usage_meta.prompt_token_count or 0)
+        usage["output"] = int(usage_meta.candidates_token_count or 0)
+        usage["thoughts"] = int(getattr(usage_meta, "thoughts_token_count", 0) or 0)
 
     raw_text = "".join(parts).strip()
     if not raw_text:
@@ -430,6 +438,7 @@ def _transcribe_chunk_with_retries(
     classify_roles: bool = False,
     corners: list[dict] | None = None,
     valid_corners: dict[str, str] | None = None,
+    usage_out: dict[str, int] | None = None,
 ) -> list[TranscriptionSegment]:
     chunk_duration = chunk_end - chunk_start
     annotated = bool(classify_roles or corners)
@@ -465,6 +474,7 @@ def _transcribe_chunk_with_retries(
                 attempt,
                 MAX_CHUNK_ATTEMPTS,
             )
+            usage: dict[str, int] = {}
             utterances = _call_gemini_stream(
                 client=client,
                 model_name=model_name,
@@ -472,7 +482,10 @@ def _transcribe_chunk_with_retries(
                 prompt=prompt,
                 chunk_duration=chunk_duration,
                 annotated=annotated,
+                usage=usage,
             )
+            if usage_out is not None:
+                usage_out.update(usage)
             elapsed = time.monotonic() - t0
             logger.info(
                 "Gemini chunk %d/%d finished in %.1fs (%d segments).",
@@ -587,6 +600,7 @@ def transcribe_file(
         checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     chunk_segments: dict[int, list[TranscriptionSegment]] = {}
+    chunk_usage: dict[int, dict[str, int]] = {}
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)
         chunk_jobs: list[tuple[int, float, float, Path]] = []
@@ -604,6 +618,8 @@ def transcribe_file(
                         chunk_segments[idx] = [
                             TranscriptionSegment(**s) for s in cached["segments"]
                         ]
+                        if cached.get("usage"):
+                            chunk_usage[idx] = cached["usage"]
                         logger.info(
                             "Gemini chunk %d/%d loaded from checkpoint (%d segments).",
                             idx + 1,
@@ -620,6 +636,7 @@ def transcribe_file(
         max_workers = min(_max_concurrent_chunks(), max(1, len(chunk_jobs)))
         if chunk_jobs:
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                usage_by_idx = {idx: {} for idx, _, _, _ in chunk_jobs}
                 futures = {
                     executor.submit(
                         _transcribe_chunk_with_retries,
@@ -640,6 +657,7 @@ def transcribe_file(
                         classify_roles=classify_roles,
                         corners=corners,
                         valid_corners=valid_corners,
+                        usage_out=usage_by_idx[idx],
                     ): (idx, start, end)
                     for idx, start, end, mp3_path in chunk_jobs
                 }
@@ -652,6 +670,8 @@ def transcribe_file(
                         failures.append(exc)
                         continue
                     chunk_segments[idx] = segs
+                    if usage_by_idx[idx]:
+                        chunk_usage[idx] = usage_by_idx[idx]
                     if checkpoint_dir is not None:
                         ckpt_file = checkpoint_dir / f"chunk_{idx:03d}.json"
                         ckpt_file.write_text(
@@ -660,6 +680,7 @@ def transcribe_file(
                                     "start": start,
                                     "end": end,
                                     "segments": [s.model_dump() for s in segs],
+                                    "usage": usage_by_idx[idx],
                                 },
                                 ensure_ascii=False,
                             ),
@@ -706,6 +727,9 @@ def transcribe_file(
         except OSError:
             pass
 
+    usage = {k: sum(u.get(k, 0) for u in chunk_usage.values()) for k in ("prompt", "output", "thoughts")}
+    usage["uncounted_chunks"] = len(planned) - len(chunk_usage)
+    logger.info("Gemini usage: %s", usage)
     all_words = [w for seg in all_segments for w in seg.words]
     return TranscriptionResult(
         words=all_words,
@@ -714,5 +738,6 @@ def transcribe_file(
             backend="gemini",
             language=language_code,
             model=model_name,
+            usage=usage,
         ),
     )
