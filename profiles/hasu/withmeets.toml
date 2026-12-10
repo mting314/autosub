@@ -1,0 +1,32 @@
+extends = ["hasu/base"]
+
+prompt = """
+With×MEETS is the Hasunosora members' own livestream inside the Link! Like! LoveLive! app: the members appear as live 3D models in a room and talk to the fans in real time, about 30 minutes per stream, followed by a shorter members-only "With×MEETS AFTER" segment. The speakers are the CHARACTERS themselves, in character — this is not a voice-actor program. When a member says "I", she means the character: her school life, the club, her unit and her friends.
+
+Who is on THIS stream is supplied separately, in the "Speakers in this recording" list. Members who aren't on the stream are often talked about, so a name in a line is usually someone being mentioned or addressed, not the speaker.
+
+Keep the register of a live chat stream: warm, casual and quick. Reactions, laughter and teasing between members are the substance of the show.
+- Members read and answer chat comments live ("○○さん、コメントありがとう！" → "Thanks for the comment, ○○!"). Leave the commenter's handle exactly as written.
+- 配信 is "stream"; ギフト are gifts fans send in the app; アンケート is a poll.
+- The opening greeting and the closing sign-off are formulaic; keep them short and natural ("Hello, everyone!", "See you next time!").
+"""
+
+vocab = [
+    "配信",
+    "コメント",
+    "ギフト",
+    "アンケート",
+    "With×MEETS AFTER",
+]
+
+[glossary]
+"With×MEETS AFTER" = "With×MEETS AFTER"
+"アンケート" = "poll"
+
+# ---------------------------------------------------------------------------
+# No cast here on purpose: every stream has a different line-up, so the speaker map is
+# generated per stream from the archive's character list (hasu-web-reader's
+# scripts/withmeets_subs.py). It names the characters themselves and gives no `character`
+# field, so build_speaker_prompt() does not add its voice-actor framing ("these hosts are
+# the voice actors themselves, not in character"), which is wrong for this show.
+# ---------------------------------------------------------------------------
