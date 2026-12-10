@@ -3,6 +3,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import logging
+import os
 import re
 import subprocess
 import tempfile
@@ -27,9 +28,41 @@ logger = logging.getLogger(__name__)
 DEFAULT_GEMINI_TRANSCRIBE_MODEL = "gemini-4-carbon"
 DEFAULT_GEMINI_CHUNK_SECONDS = 60.0
 SILENCE_SEARCH_WINDOW_SECONDS = 12.0
-MAX_CONCURRENT_GEMINI_CHUNKS = 6
-MAX_CHUNK_ATTEMPTS = 3
 CHUNK_REQUEST_TIMEOUT_MS = 180_000
+
+# With GEMINI_API_KEY set, chunks go to the Gemini Developer API (an AI Studio key, whose free tier
+# covers the Flash models) instead of Vertex AI. The free tier's per-minute caps are low, so its
+# concurrency and rate-limit patience are separate knobs.
+GEMINI_API_KEY_ENV = "GEMINI_API_KEY"
+MAX_CONCURRENT_GEMINI_CHUNKS = int(os.environ.get("AUTOSUB_GEMINI_CONCURRENCY", "6"))
+MAX_CHUNK_ATTEMPTS = 3
+# A 429 (per-minute cap) is retried after a minute, up to this many times, without spending the
+# ordinary attempts. A daily cap ("per day" in the message) isn't retried: rerun tomorrow, finished
+# chunks are checkpointed.
+MAX_RATE_LIMIT_WAITS = int(os.environ.get("AUTOSUB_GEMINI_RATE_LIMIT_WAITS", "10"))
+RATE_LIMIT_WAIT_SECONDS = 65.0
+
+
+class GeminiDailyQuotaError(RuntimeError):
+    """The API key's requests-per-day cap is used up."""
+
+
+def _make_client(project_id: str, location: str) -> genai.Client:
+    http_options = types.HttpOptions(timeout=CHUNK_REQUEST_TIMEOUT_MS)
+    api_key = os.environ.get(GEMINI_API_KEY_ENV, "").strip()
+    if api_key:
+        return genai.Client(api_key=api_key, http_options=http_options)
+    return genai.Client(vertexai=True, project=project_id, location=location, http_options=http_options)
+
+
+def _is_rate_limit(exc: Exception) -> bool:
+    text = str(exc)
+    return "429" in text or "RESOURCE_EXHAUSTED" in text
+
+
+def _is_daily_quota(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return _is_rate_limit(exc) and ("per day" in text or "perday" in text or "requests_per_day" in text)
 VALID_ROLES = {"host", "listener_mail", "host_meta"}
 
 
@@ -400,13 +433,11 @@ def _transcribe_chunk_with_retries(
     audio_bytes = chunk_path.read_bytes()
 
     last_exc: Exception | None = None
-    for attempt in range(1, MAX_CHUNK_ATTEMPTS + 1):
-        client = genai.Client(
-            vertexai=True,
-            project=project_id,
-            location=location,
-            http_options=types.HttpOptions(timeout=CHUNK_REQUEST_TIMEOUT_MS),
-        )
+    attempt = 0
+    rate_waits = 0
+    while attempt < MAX_CHUNK_ATTEMPTS:
+        attempt += 1
+        client = _make_client(project_id, location)
         t0 = time.monotonic()
         try:
             logger.info(
@@ -455,6 +486,24 @@ def _transcribe_chunk_with_retries(
             ]
         except Exception as exc:
             last_exc = exc
+            if _is_daily_quota(exc):
+                raise GeminiDailyQuotaError(
+                    f"Gemini chunk {chunk_idx + 1}: daily request quota used up ({exc}). "
+                    "Rerun after the quota resets; finished chunks are checkpointed."
+                ) from exc
+            if _is_rate_limit(exc) and rate_waits < MAX_RATE_LIMIT_WAITS:
+                rate_waits += 1
+                attempt -= 1  # a per-minute cap isn't the chunk's fault
+                logger.warning(
+                    "Gemini chunk %d/%d hit a rate limit; waiting %.0fs (%d/%d).",
+                    chunk_idx + 1,
+                    chunk_count,
+                    RATE_LIMIT_WAIT_SECONDS,
+                    rate_waits,
+                    MAX_RATE_LIMIT_WAITS,
+                )
+                time.sleep(RATE_LIMIT_WAIT_SECONDS)
+                continue
             logger.warning(
                 "Gemini chunk %d/%d failed on attempt %d/%d: %s",
                 chunk_idx + 1,
@@ -469,7 +518,7 @@ def _transcribe_chunk_with_retries(
             try:
                 client.close()
             except Exception:
-                logger.debug("Failed to close Vertex client cleanly.", exc_info=True)
+                logger.debug("Failed to close Gemini client cleanly.", exc_info=True)
 
     raise RuntimeError(
         f"Gemini chunk {chunk_idx + 1} failed after {MAX_CHUNK_ATTEMPTS} attempts: {last_exc}"
@@ -573,9 +622,14 @@ def transcribe_file(
                     ): (idx, start, end)
                     for idx, start, end, mp3_path in chunk_jobs
                 }
+                failures: list[BaseException] = []
                 for future in as_completed(futures):
                     idx, start, end = futures[future]
-                    segs = future.result()
+                    try:
+                        segs = future.result()
+                    except Exception as exc:  # keep checkpointing the chunks that did finish
+                        failures.append(exc)
+                        continue
                     chunk_segments[idx] = segs
                     if checkpoint_dir is not None:
                         ckpt_file = checkpoint_dir / f"chunk_{idx:03d}.json"
@@ -590,6 +644,9 @@ def transcribe_file(
                             ),
                             encoding="utf-8",
                         )
+                if failures:
+                    daily = [f for f in failures if isinstance(f, GeminiDailyQuotaError)]
+                    raise (daily or failures)[0]
 
     all_segments: list[TranscriptionSegment] = []
     for idx in sorted(chunk_segments):
