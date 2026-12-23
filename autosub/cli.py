@@ -26,7 +26,13 @@ LOG_FORMAT = "%(asctime)s:%(levelname)s:%(name)s: %(message)s"
 logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
 logger = logging.getLogger(__name__)
 
-PROFILE_LOAD_ERRORS = (ValueError, FileNotFoundError, tomllib.TOMLDecodeError)
+# The profile loader only raises FileNotFoundError (missing profile/prompt) or
+# TOMLDecodeError (unparseable). Catching bare ValueError too would mask
+# unrelated programming errors as a clean "profile load failed" exit.
+PROFILE_LOAD_ERRORS = (FileNotFoundError, tomllib.TOMLDecodeError)
+# format and run also call _extract_format_profile_config, which raises ValueError
+# for invalid [format.normalizer] configuration.
+FORMAT_PROFILE_LOAD_ERRORS = (FileNotFoundError, tomllib.TOMLDecodeError, ValueError)
 
 app = typer.Typer(help="AutoSub CLI for Japanese subtitle generation and translation")
 
@@ -380,7 +386,19 @@ def transcribe(
         "chirp_3",
         "--backend",
         "--transcription-backend",
-        help="Transcription backend to use ('chirp_3' or 'whisperx').",
+        help="Transcription backend to use ('chirp_2', 'chirp_3', 'whisperx', or 'gemini').",
+    ),
+    gemini_model: str = typer.Option(
+        "gemini-4-carbon",
+        "--gemini-model",
+        help="Gemini model name when --backend gemini is selected.",
+    ),
+    speaker_map: Path = typer.Option(
+        None,
+        "--speaker-map",
+        help="Optional speaker_map.toml providing speaker names/characters for Gemini diarization.",
+        exists=True,
+        dir_okay=False,
     ),
     whisper_model: str = typer.Option(
         "large-v2",
@@ -448,6 +466,8 @@ def transcribe(
             "whisper_batch_size": whisper_batch_size,
             "whisper_diarize": whisper_diarize,
             "whisper_hf_token": whisper_hf_token,
+            "gemini_model": gemini_model,
+            "speaker_map": speaker_map,
             "start": start,
             "end": end,
         },
@@ -463,16 +483,37 @@ def transcribe(
     whisper_batch_size = resolved["whisper_batch_size"]
     whisper_diarize = resolved["whisper_diarize"]
     whisper_hf_token = resolved["whisper_hf_token"]
+    gemini_model = resolved["gemini_model"]
+    speaker_map = resolved["speaker_map"]
     start = resolved["start"]
     end = resolved["end"]
     time_ranges = _normalize_time_ranges(start, end)
 
     logger.info(f"Starting transcription pipeline for: {video_path}")
 
+    loaded_speaker_map = None
+    if speaker_map:
+        from autosub.core.speaker_map import load_speaker_map
+
+        loaded_speaker_map = load_speaker_map(speaker_map)
+
     final_vocab = []
+    classify_roles = False
+    profile_corners: list[dict] = []
     if profile:
-        profile_data = load_unified_profile(profile)
+        try:
+            profile_data = load_unified_profile(profile)
+        except PROFILE_LOAD_ERRORS as e:
+            logger.error(f"Error while loading transcribe profile: {e}")
+            raise typer.Exit(code=1)
         final_vocab.extend(profile_data.get("transcribe", {}).get("vocab", []))
+        classify_roles = bool(
+            profile_data.get("format", {})
+            .get("extensions", {})
+            .get("radio_discourse", {})
+            .get("enabled", False)
+        )
+        profile_corners = list(profile_data.get("corners", []) or [])
     if vocab:
         final_vocab.extend(vocab)
 
@@ -491,8 +532,14 @@ def transcribe(
             whisper_diarize=whisper_diarize,
             whisper_hf_token=whisper_hf_token,
             num_speakers=speakers,
+            gemini_model=gemini_model,
+            speaker_map=loaded_speaker_map,
+            classify_roles=classify_roles,
+            corners=profile_corners or None,
         )
-        logger.info(f"Success! Saved {len(result.words)} words to {output}")
+        logger.info(
+            f"Success! Saved {len(getattr(result, 'segments', []))} segments ({len(result.words)} words) to {output}"
+        )
     except Exception as e:
         logger.exception("Error during transcription (%s)", _exception_summary(e))
         raise typer.Exit(code=1)
@@ -531,7 +578,7 @@ def format(
     speaker_map: Path = typer.Option(
         None,
         "--speaker-map",
-        help="Path to speaker_map.toml mapping API speaker labels to character names and colors.",
+        help="Path to speaker_map.toml mapping diarization labels to speaker names and colors.",
         exists=True,
         dir_okay=False,
     ),
@@ -574,7 +621,7 @@ def format(
             timing_config, extensions_config, normalizer_config = (
                 _extract_format_profile_config(profile_data)
             )
-        except PROFILE_LOAD_ERRORS as e:
+        except FORMAT_PROFILE_LOAD_ERRORS as e:
             logger.error(f"Error while loading format profile: {e}")
             raise typer.Exit(code=1)
 
@@ -657,7 +704,7 @@ def translate(
     llm_provider: str = typer.Option(
         "google-vertex",
         "--llm-provider",
-        help="LLM provider to use for the vertex engine ('google-vertex', 'anthropic-vertex', 'anthropic', 'openai', or 'openrouter').",
+        help="LLM provider to use for the vertex engine ('google-vertex', 'anthropic-vertex', 'anthropic', 'openai', 'openrouter', or 'claude-cli' for the local Claude Code CLI).",
     ),
     vertex_reasoning_effort: ReasoningEffort | None = typer.Option(
         "medium",
@@ -791,8 +838,18 @@ def translate(
         loaded_speaker_map = load_speaker_map(speaker_map)
 
     final_prompt_parts = []
+    min_duration_ms = 500
     if profile:
-        profile_data = load_unified_profile(profile)
+        try:
+            profile_data = load_unified_profile(profile)
+        except PROFILE_LOAD_ERRORS as e:
+            logger.error(f"Error while loading translate profile: {e}")
+            raise typer.Exit(code=1)
+        format_cfg = profile_data.get("format", {})
+        min_duration_ms = format_cfg.get(
+            "min_duration_ms",
+            format_cfg.get("timing", {}).get("min_duration_ms", 500),
+        )
         translate_profile = profile_data.get("translate", {})
         final_prompt_parts.extend(translate_profile.get("prompt", []))
         glossary_text = _build_glossary_prompt(translate_profile.get("glossary", {}))
@@ -851,10 +908,12 @@ def translate(
             debug=mark_chunks,
             retry_chunks=retry_chunk or None,
             log_dir=translate_log_dir,
-            enable_trace=bool(save_log),
             reflow=reflow,
             reflow_engine=reflow_engine,
             reflow_model=reflow_model,
+            speaker_map=loaded_speaker_map,
+            min_duration_ms=min_duration_ms,
+            enable_trace=bool(save_log),
         )
     except Exception as e:
         logger.error(f"Error during translation: {e}")
@@ -890,6 +949,11 @@ def postprocess(
         "--bilingual/--replace",
         help="Treat the input as bilingual stacked subtitles, or translated-only subtitles.",
     ),
+    speaker_map: Path = typer.Option(
+        None,
+        "--speaker-map",
+        help="Path to speaker_map.toml mapping API speaker labels to character names and colors.",
+    ),
 ):
     """
     Step 4: Applies optional post-translation subtitle cleanup and editorial transforms.
@@ -909,15 +973,31 @@ def postprocess(
     profile = resolved["profile"]
     bilingual = resolved["bilingual"]
 
+    loaded_speaker_map = None
+    if speaker_map:
+        from autosub.core.speaker_map import load_speaker_map
+
+        loaded_speaker_map = load_speaker_map(speaker_map)
+
     if not out:
         out = input_json.with_name("postprocessed.json")
     if not ass_out:
         ass_out = out.with_suffix(".ass")
 
     final_extensions = {}
+    min_duration_ms = 500
     if profile:
-        profile_data = load_unified_profile(profile)
+        try:
+            profile_data = load_unified_profile(profile)
+        except PROFILE_LOAD_ERRORS as e:
+            logger.error(f"Error while loading postprocess profile: {e}")
+            raise typer.Exit(code=1)
         final_extensions = profile_data.get("postprocess", {}).get("extensions", {})
+        format_cfg = profile_data.get("format", {})
+        min_duration_ms = format_cfg.get(
+            "min_duration_ms",
+            format_cfg.get("timing", {}).get("min_duration_ms", 500),
+        )
 
     try:
         postprocess_module.postprocess_subtitles(
@@ -926,6 +1006,8 @@ def postprocess(
             output_ass_path=ass_out,
             extensions_config=final_extensions,
             bilingual=bilingual,
+            speaker_map=loaded_speaker_map,
+            min_duration_ms=min_duration_ms,
         )
     except Exception as e:
         logger.error(f"Error during postprocessing: {e}")
@@ -1038,6 +1120,77 @@ def report(
     except Exception as e:
         logger.error(f"Error generating report: {e}")
         raise typer.Exit(code=1)
+
+
+@app.command(name="relayout")
+def relayout(
+    ass_file: Path = typer.Argument(
+        ...,
+        help="Path to the .ass subtitle file to re-lay out, updated in place.",
+        exists=True,
+        dir_okay=False,
+    ),
+    speaker_map_path: Path = typer.Option(
+        ...,
+        "--speaker-map",
+        "-s",
+        help="Path to speaker_map.toml defining speaker slots, colors, and avatars.",
+        exists=True,
+        dir_okay=False,
+    ),
+):
+    """
+    Rebuild the slot styles in a .ass file and drop any baked-in \\pos overrides.
+
+    Older renders wrote each line's slot position into the event text. That
+    position came from the cue's speaker rather than the Style the event
+    references, so retagging a speaker in Aegisub recoloured the line but left it
+    in the previous speaker's box. Position now lives in the style's margins.
+
+    Run this once over an episode produced before that change. Each event keeps
+    the Style it is already assigned to, so any speaker corrections made by hand
+    survive.
+    """
+    import pyass
+
+    from autosub.core.speaker_map import load_speaker_map, slot_styles_for_map
+    from autosub.pipeline.format.generator import strip_pos_tags
+
+    speaker_map = load_speaker_map(speaker_map_path)
+    positioned = slot_styles_for_map(speaker_map)
+    if not positioned:
+        # load_speaker_map numbers slots for you, so this only happens when the
+        # map has no speakers in it at all.
+        logger.error("Speaker map defines no speakers, so there is no layout to apply.")
+        raise typer.Exit(code=1)
+
+    with open(ass_file, "r", encoding="utf-8") as handle:
+        script = pyass.load(handle)
+
+    used_styles = {event.style for event in script.events}
+    unknown = sorted(used_styles - set(positioned))
+    if unknown:
+        logger.warning(
+            "Leaving %d style(s) untouched, absent from the speaker map: %s",
+            len(unknown),
+            ", ".join(unknown),
+        )
+
+    script.styles = [
+        style for style in script.styles if style.name not in positioned
+    ] + list(positioned.values())
+
+    dropped = strip_pos_tags(script)
+
+    with open(ass_file, "w", encoding="utf-8") as handle:
+        pyass.dump(script, handle)
+
+    logger.info(
+        "Re-laid out %s: %d slot style(s) rebuilt, %d \\pos override(s) removed.",
+        ass_file,
+        len(positioned),
+        dropped,
+    )
 
 
 @app.command(name="assign-speakers")
@@ -1175,29 +1328,39 @@ def assign_speakers(
         logger.info("No assignments made.")
         raise typer.Exit()
 
-    # Build new styles and remap events
-    # Track which speaker names we've already created styles for
-    new_styles: dict[str, pyass.Style] = {}
+    # Build new styles and remap events. Slot styles come from the shared builder
+    # so a reassigned line lands in the right box as well as the right colour;
+    # this command used to write its own flat bottom-centred style, which undid
+    # the overlay layout for every line it touched.
+    from autosub.core.speaker_map import slot_styles_for_map
+    from autosub.pipeline.format.generator import strip_pos_tags
 
-    for old_label, speaker_entry in assignments.items():
+    positioned = slot_styles_for_map(speaker_map)
+
+    new_styles: dict[str, pyass.Style] = {}
+    for speaker_entry in assignments.values():
         name = speaker_entry["name"]
-        if name not in new_styles:
-            color = pyass.Color(r=255, g=255, b=255, a=0)  # default white
-            if speaker_entry.get("color"):
-                color = hex_to_pyass_color(speaker_entry["color"])
-            new_styles[name] = pyass.Style(
-                name=name,
-                fontName="Arial",
-                fontSize=48,
-                isBold=True,
-                primaryColor=color,
-                outlineColor=pyass.Color(r=0, g=0, b=0, a=0),
-                backColor=pyass.Color(r=0, g=0, b=0, a=0),
-                outline=2.0,
-                shadow=2.0,
-                alignment=pyass.Alignment.BOTTOM,
-                marginV=20,
-            )
+        if name in new_styles:
+            continue
+        if name in positioned:
+            new_styles[name] = positioned[name]
+            continue
+        color = pyass.Color(r=255, g=255, b=255, a=0)  # default white
+        if speaker_entry.get("color"):
+            color = hex_to_pyass_color(speaker_entry["color"])
+        new_styles[name] = pyass.Style(
+            name=name,
+            fontName="Arial",
+            fontSize=48,
+            isBold=True,
+            primaryColor=color,
+            outlineColor=pyass.Color(r=0, g=0, b=0, a=0),
+            backColor=pyass.Color(r=0, g=0, b=0, a=0),
+            outline=2.0,
+            shadow=2.0,
+            alignment=pyass.Alignment.BOTTOM,
+            marginV=20,
+        )
 
     # Keep styles for unassigned labels
     kept_styles = [s for s in script.styles if s.name not in assignments]
@@ -1209,6 +1372,12 @@ def assign_speakers(
             speaker_entry = assignments[event.style]
             event.style = speaker_entry["name"]
             event.name = speaker_entry["name"]
+
+    # A \pos left over from an older render would pin the line to its previous
+    # slot and quietly defeat the reassignment.
+    dropped = strip_pos_tags(script)
+    if dropped:
+        logger.info("Removed %d stale \\pos override(s).", dropped)
 
     # Write back
     with open(ass_file, "w", encoding="utf-8") as f:
@@ -1246,7 +1415,12 @@ def run(
         "chirp_2",
         "--backend",
         "--transcription-backend",
-        help="Transcription backend to use ('chirp_2', 'chirp_3', or 'whisperx').",
+        help="Transcription backend to use ('chirp_2', 'chirp_3', 'whisperx', or 'gemini').",
+    ),
+    gemini_model: str = typer.Option(
+        "gemini-4-carbon",
+        "--gemini-model",
+        help="Gemini model name when --backend gemini is selected.",
     ),
     whisper_model: str = typer.Option(
         "large-v2",
@@ -1282,6 +1456,13 @@ def run(
     prompt: str = typer.Option(
         None, "--prompt", "-p", help="System prompt to guide the LLM translation."
     ),
+    speaker_map: Path = typer.Option(
+        None,
+        "--speaker-map",
+        help="Path to speaker_map.toml mapping diarization labels to speaker names and colors.",
+        exists=True,
+        dir_okay=False,
+    ),
     target_lang: str = typer.Option("en", "--target", help="Target language code."),
     source_lang: str = typer.Option("ja", "--source", help="Source language code."),
     model: str | None = typer.Option(
@@ -1298,7 +1479,7 @@ def run(
     llm_provider: str = typer.Option(
         "google-vertex",
         "--llm-provider",
-        help="LLM provider to use for translation ('google-vertex', 'anthropic-vertex', 'anthropic', 'openai', or 'openrouter').",
+        help="LLM provider to use for translation ('google-vertex', 'anthropic-vertex', 'anthropic', 'openai', 'openrouter', or 'claude-cli' for the local Claude Code CLI).",
     ),
     bilingual: bool = typer.Option(
         False, "--bilingual/--replace", help="Include original text on top."
@@ -1350,13 +1531,6 @@ def run(
         "--retry-chunk",
         help="Re-translate specific chunk(s) by number (1-based). Can be passed multiple times.",
     ),
-    speaker_map: Path = typer.Option(
-        None,
-        "--speaker-map",
-        help="Path to speaker_map.toml mapping API speaker labels to character names and colors.",
-        exists=True,
-        dir_okay=False,
-    ),
     reflow: bool = typer.Option(
         True,
         "--reflow/--no-reflow",
@@ -1390,6 +1564,7 @@ def run(
             "whisper_batch_size": whisper_batch_size,
             "whisper_diarize": whisper_diarize,
             "whisper_hf_token": whisper_hf_token,
+            "gemini_model": gemini_model,
             "prompt": prompt,
             "target_lang": target_lang,
             "source_lang": source_lang,
@@ -1418,6 +1593,7 @@ def run(
     whisper_batch_size = resolved["whisper_batch_size"]
     whisper_diarize = resolved["whisper_diarize"]
     whisper_hf_token = resolved["whisper_hf_token"]
+    gemini_model = resolved["gemini_model"]
     prompt = resolved["prompt"]
     target_lang = resolved["target_lang"]
     source_lang = resolved["source_lang"]
@@ -1516,12 +1692,22 @@ def run(
                     "Look at the surrounding context, not just a single line."
                 )
                 final_prompt_parts.append(corners_text)
-        except PROFILE_LOAD_ERRORS as e:
+        except FORMAT_PROFILE_LOAD_ERRORS as e:
             logger.error(f"Failed while loading profile settings: {e}")
             raise typer.Exit(code=1)
 
     if vocab:
         final_vocab.extend(vocab)
+
+    # Loaded once and used twice: to style the .ass by speaker at format time,
+    # and to tell the translator who is in the room.
+    loaded_speaker_map = None
+    if speaker_map:
+        from autosub.core.speaker_map import build_speaker_prompt, load_speaker_map
+
+        loaded_speaker_map = load_speaker_map(speaker_map)
+        final_prompt_parts.append(build_speaker_prompt(loaded_speaker_map))
+
     if prompt:
         final_prompt_parts.append(prompt)
 
@@ -1552,6 +1738,12 @@ def run(
     # Step 1: Transcribe
     try:
         logger.info("[Step 1/4] Transcribing...")
+        classify_roles = bool(
+            final_format_extensions.get("radio_discourse", {}).get("enabled", False)
+        )
+        profile_corners = list(
+            final_format_extensions.get("corners", {}).get("segments", []) or []
+        )
         result = transcribe_main.transcribe(
             video_path,
             transcript_out,
@@ -1567,6 +1759,10 @@ def run(
             whisper_hf_token=whisper_hf_token,
             num_speakers=speakers,
             replacements=replacements or None,
+            gemini_model=gemini_model,
+            speaker_map=loaded_speaker_map,
+            classify_roles=classify_roles,
+            corners=profile_corners or None,
         )
     except Exception as e:
         logger.exception("Failed during transcription (%s)", _exception_summary(e))
@@ -1574,7 +1770,9 @@ def run(
 
     # Log speaker label count for awareness (assignment deferred to assign-speakers)
     if speakers and result:
-        unique_speakers = {w.speaker for w in result.words if w.speaker}
+        unique_speakers = {
+            w.speaker for w in result.words if w.speaker
+        } or {s.speaker for s in getattr(result, "segments", []) if s.speaker}
         if len(unique_speakers) > speakers:
             logger.warning(
                 f"Requested {speakers} speakers but transcription returned "
@@ -1669,10 +1867,12 @@ def run(
             debug=mark_chunks,
             retry_chunks=retry_chunk or None,
             log_dir=translate_log_dir,
-            enable_trace=bool(save_log),
             reflow=reflow,
             reflow_engine=reflow_engine,
             reflow_model=reflow_model,
+            speaker_map=loaded_speaker_map,
+            min_duration_ms=final_timing.get("min_duration_ms", 500),
+            enable_trace=bool(save_log),
         )
         if not translate_log_dir and formatted_json_out.exists():
             formatted_json_out.unlink()
@@ -1689,6 +1889,8 @@ def run(
             output_ass_path=translated_ass_out,
             extensions_config=final_postprocess_extensions,
             bilingual=bilingual,
+            speaker_map=loaded_speaker_map,
+            min_duration_ms=final_timing.get("min_duration_ms", 500),
         )
     except Exception as e:
         logger.error(f"Failed during postprocessing: {e}")
@@ -1751,6 +1953,12 @@ def hardsub(
         exists=False,
         file_okay=False,
     ),
+    fade: float = typer.Option(
+        0.0,
+        "--fade",
+        min=0.0,
+        help="Fade-in/fade-out duration in seconds at segment boundaries (e.g. 0.4).",
+    ),
 ):
     """
     Burn subtitles into a video and trim to segment(s).
@@ -1784,12 +1992,78 @@ def hardsub(
             preset=preset,
             detect_black=detect_black,
             fonts_dir=fonts_dir,
+            fade=fade,
         )
     except Exception as e:
         logger.error(f"Error during hardsub: {e}")
         raise typer.Exit(code=1)
 
     logger.info(f"Hardsub complete! Output saved to {out}")
+
+
+@app.command(rich_help_panel="Utilities")
+def align(
+    target: Path = typer.Argument(
+        ...,
+        help="Subtitle JSON file (_postprocessed.json, _translated.json, or _formatted.json) to re-align.",
+        exists=True,
+        dir_okay=False,
+    ),
+    video: Path = typer.Option(
+        None,
+        "--video",
+        "-v",
+        help="Optional media file (.mkv/.mp4/.mp3) for companion .vtt lookup or waveform onset snapping.",
+        exists=True,
+        dir_okay=False,
+    ),
+    ass: Path = typer.Option(
+        None,
+        "--ass",
+        "-a",
+        help="Optional .ass file to sync manual text edits from and re-render with aligned timestamps.",
+        exists=False,
+        dir_okay=False,
+    ),
+    vtt: Path = typer.Option(
+        None,
+        "--vtt",
+        help="Optional YouTube .vtt caption file (auto-discovered or fetched via yt-dlp if omitted).",
+        exists=True,
+        dir_okay=False,
+    ),
+    youtube_url: str = typer.Option(
+        None,
+        "--youtube-url",
+        "--youtube",
+        help="YouTube URL or 11-char Video ID to fetch .vtt captions from via yt-dlp (auto-discovered from notes.md if omitted).",
+    ),
+    speaker_map: Path = typer.Option(
+        None,
+        "--speaker-map",
+        "-s",
+        help="Path to speaker_map.toml for per-slot timing rules and ASS style rendering.",
+        exists=True,
+        dir_okay=False,
+    ),
+):
+    """
+    Phonetic-align subtitle timestamps against YouTube captions (.vtt / yt-dlp) or audio waveform.
+    """
+    from autosub.core.speaker_map import load_speaker_map
+    from autosub.pipeline.transcribe.align import align_subtitle_document
+
+    loaded_speaker_map = load_speaker_map(speaker_map) if speaker_map else None
+    doc = align_subtitle_document(
+        target,
+        media_path=video,
+        ass_path=ass,
+        vtt_path=vtt,
+        youtube_url=youtube_url,
+        speaker_map=loaded_speaker_map,
+    )
+    logger.info(f"Aligned {len(doc.cues)} cues in {target}")
+
 
 
 if __name__ == "__main__":

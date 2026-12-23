@@ -41,8 +41,14 @@ logger = logging.getLogger(__name__)
 MAX_CHARS_PER_LINE = 42
 MAX_LINES = 2
 
-# Mean glyph advance as a fraction of font size, measured by rendering mixed-case
-# English through libass at Arial 54 (24.2px per character).
+# Mean glyph advance as a fraction of font size. Measured per face by rendering
+# mixed-case English through libass, because the figure varies a lot between
+# fonts: Lato ExtraBold sets far narrower than Arial at the same nominal size.
+# A face not listed here falls back to the conservative Arial-ish figure.
+_CHAR_WIDTH_RATIOS = {
+    "arial": 0.42,
+    "lato extrabold": 0.31,
+}
 _CHAR_WIDTH_RATIO = 0.45
 
 # A break must leave at least this share of the line on each side, so a
@@ -62,6 +68,25 @@ SUBORD = (
     "who",
     "that",
     "if",
+)
+PREPOSITIONS = (
+    "in",
+    "on",
+    "at",
+    "from",
+    "with",
+    "about",
+    "after",
+    "before",
+    "into",
+    "over",
+    "under",
+    "through",
+    "between",
+    "without",
+    "during",
+    "around",
+    "against",
 )
 COMPLEMENTIZERS = {
     "that",
@@ -198,9 +223,9 @@ def _candidates_dep(nlp, prose: str) -> list[tuple[int, float]]:
 
         if tk.tag_ == "TO":  # never break before an infinitive marker
             continue
-        if (tk.dep_ == "cc" or tk.pos_ == "CCONJ" or tk.text.lower() in COORD) and toks[
-            k - 1
-        ].text != ",":  # a coordinator needs a preceding comma
+        if (
+            tk.dep_ == "cc" or tk.pos_ == "CCONJ" or tk.text.lower() in COORD
+        ) and toks[k - 1].text != ",":  # a coordinator needs a preceding comma
             continue
         if toks[k - 1].text.lower() in COORD:  # no dangling 'and'/'but' at line end
             continue
@@ -258,6 +283,15 @@ def _candidates_regex(prose: str) -> list[tuple[int, float]]:
         for m in re.finditer(rf"\b{c} ", prose):
             if m.start():
                 out.append((m.start(), -20.0))
+    for p in PREPOSITIONS:
+        for m in re.finditer(rf"\b{p} ", prose):
+            if m.start():
+                out.append((m.start(), -10.0))
+    for m in re.finditer(
+        r"\b(?:something|anything|everything|nothing|someone|anyone|everyone|things|time|way|place|day)\s+(?=(?:I|you|he|she|we|they|it)\b)",
+        prose,
+    ):
+        out.append((m.end(), -15.0))
     return out
 
 
@@ -387,7 +421,9 @@ def normalized_text(text: str) -> str:
     return _normalized_with_offsets(text)[0]
 
 
-def wrap_line(text: str, nlp=None, max_chars: int = MAX_CHARS_PER_LINE) -> str | None:
+def wrap_line(
+    text: str, nlp=None, max_chars: int = MAX_CHARS_PER_LINE
+) -> str | None:
     """Lay text out as one or two lines within max_chars, breaking grammatically.
 
     Returns the text with a single ``\\N`` inserted, the text unchanged when it
@@ -435,6 +471,7 @@ def capacity_for_style(
     margin_l: int | None,
     margin_r: int | None,
     font_size: float | None,
+    font_name: str | None = None,
 ) -> int:
     """Characters that fit on one line of the box this style renders into.
 
@@ -448,4 +485,5 @@ def capacity_for_style(
     usable = play_res_x - (margin_l or 0) - (margin_r or 0)
     if usable <= 0:
         return MAX_CHARS_PER_LINE
-    return max(20, int(usable / (font_size * _CHAR_WIDTH_RATIO)))
+    ratio = _CHAR_WIDTH_RATIOS.get((font_name or "").strip().lower(), _CHAR_WIDTH_RATIO)
+    return max(20, int(usable / (font_size * ratio)))

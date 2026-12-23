@@ -1,11 +1,139 @@
 import logging
 from pathlib import Path
-from typing import Any, Dict, Tuple, Union
+from typing import Any, Dict, Optional, Tuple, Union
 from PIL import Image, ImageDraw, ImageFont
 
 from autosub.core.speaker_map import calculate_speaker_slot_layout, load_speaker_map
 
 logger = logging.getLogger(__name__)
+
+
+# Lato ExtraBold, the subtitling font these projects use. Each event folder ships
+# its own copy, so the project directory is searched before installed fonts —
+# the same order scripts/generate_overlays.py uses in the projects repo.
+_FONT_FILE = "LATO-EXTRABOLD.TTF"
+_FONT_FALLBACKS = ("arialbd.ttf", "Arial Bold.ttf", "arial.ttf", "Arial.ttf")
+
+# Share of the card width the banner text should span.
+_BANNER_TEXT_WIDTH = 0.92
+
+# Breathing room inside the name banner, as a share of its height: padding above
+# and below the block, and the gap between the VA name and the character name.
+_BANNER_PAD = 0.13
+_BANNER_LINE_GAP = 0.16
+
+
+def _load_font(size: int, font_dir: Optional[Path] = None):
+    """Load Lato ExtraBold at the given size, falling back if it is not installed."""
+    candidates: list[str] = []
+    if font_dir:
+        candidates.append(str(Path(font_dir) / _FONT_FILE))
+    candidates.append(_FONT_FILE)
+    candidates.extend(_FONT_FALLBACKS)
+
+    for name in candidates:
+        try:
+            return ImageFont.truetype(name, size)
+        except Exception:
+            continue
+    logger.warning(
+        "%s not found and no fallback available; banner text will use a bitmap font.",
+        _FONT_FILE,
+    )
+    return ImageFont.load_default()
+
+
+def _fit_font(
+    text: str, max_width: int, max_height: int, font_dir: Optional[Path] = None
+):
+    """Largest size at which text fits the given box."""
+    if not text:
+        return _load_font(max(8, max_height), font_dir)
+
+    best = _load_font(8, font_dir)
+    for size in range(8, max(9, max_height) + 1):
+        font = _load_font(size, font_dir)
+        left, top, right, bottom = font.getbbox(text)
+        if right - left > max_width or bottom - top > max_height:
+            break
+        best = font
+    return best
+
+
+# Where the subject's face sits in a standard portrait headshot, and how much of
+# the frame to keep around it. Measured against the official Love Live cast
+# photos: a square of 66% of the source height, centred 35% down, holds the whole
+# head without clipping hair, and stops well above any caption band.
+_FACE_CENTRE_Y = 0.35
+_FACE_CROP_SCALE = 0.66
+
+
+def _content_bounds_x(img: Image.Image) -> Tuple[int, int]:
+    """Horizontal extent of the artwork, excluding a plain white page margin.
+
+    Official cast photos are supplied as a card floating on white. Cropping that
+    margin away first keeps the face centred on the subject rather than on the
+    page.
+    """
+    grey = img.convert("L")
+    width, height = grey.size
+    pixels = grey.load()
+    step = max(1, height // 64)
+
+    def column_is_margin(x: int) -> bool:
+        return all(pixels[x, y] > 235 for y in range(0, height, step))
+
+    left = 0
+    while left < width - 1 and column_is_margin(left):
+        left += 1
+    right = width
+    while right > left + 1 and column_is_margin(right - 1):
+        right -= 1
+
+    # A thin coloured frame usually hugs the margin; step inside it.
+    inset = max(2, int((right - left) * 0.02))
+    left, right = left + inset, right - inset
+    if right - left < width * 0.2:  # detection went wrong, keep the full width
+        return 0, width
+    return left, right
+
+
+def _crop_to_face(img: Image.Image, target_w: int, target_h: int) -> Image.Image:
+    """Crop a headshot to the subject's face at the requested aspect ratio.
+
+    Source photos often carry a white page margin, a coloured frame and a caption
+    band with the subject's name. Framing on the face drops all three, because
+    they sit outside the head.
+
+    An asset that has already been cropped is passed through untouched, so
+    committed avatars are used exactly as prepared.
+    """
+    width, height = img.size
+    target_ratio = target_w / target_h
+
+    # A source already at least as wide as the card wants has nothing left to
+    # crop away — it is a prepared asset. Re-framing would zoom in twice.
+    if width / height >= target_ratio * 0.98:
+        return img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+
+    left, right = _content_bounds_x(img)
+    centre_x = (left + right) / 2
+
+    crop_h = height * _FACE_CROP_SCALE
+    crop_w = crop_h * target_ratio
+    if crop_w > right - left:  # never widen past the artwork into the margin
+        crop_w = right - left
+        crop_h = crop_w * (target_h / target_w)
+
+    top = max(0.0, height * _FACE_CENTRE_Y - crop_h / 2)
+    top = min(top, height - crop_h)
+    box = (
+        int(max(0, centre_x - crop_w / 2)),
+        int(top),
+        int(min(width, centre_x + crop_w / 2)),
+        int(top + crop_h),
+    )
+    return img.crop(box).resize((target_w, target_h), Image.Resampling.LANCZOS)
 
 
 def _build_va_card(
@@ -16,6 +144,7 @@ def _build_va_card(
     card_size: Tuple[int, int] = (260, 310),
     banner_height: int = 70,
     radius: int = 14,
+    font_dir: Optional[Path] = None,
 ) -> Image.Image:
     """Renders a vertical portrait VA card with a large top photo and VA + character name banner at the bottom."""
     total_w, card_h = card_size
@@ -34,27 +163,25 @@ def _build_va_card(
 
     # 1. Top Portion: Large Portrait Photo
     top_container = Image.new("RGBA", (total_w, img_h), (r, g, b, 120))
-    if va_img_path and Path(va_img_path).exists():
+    if not va_img_path:
+        logger.warning(
+            "No avatar set for %s; the card will show a blank tinted panel.",
+            title_text or "an unnamed speaker",
+        )
+    elif not Path(va_img_path).exists():
+        # Avatar paths in a speaker map are relative to the working directory, so
+        # a run started elsewhere silently produces blank cards. Say so loudly.
+        logger.warning(
+            "Avatar for %s not found at %s (resolved from %s); the card will show "
+            "a blank tinted panel.",
+            title_text or "an unnamed speaker",
+            va_img_path,
+            Path.cwd(),
+        )
+    else:
         try:
             va_raw = Image.open(va_img_path).convert("RGBA")
-            orig_w, orig_h = va_raw.size
-            target_ratio = total_w / img_h
-            orig_ratio = orig_w / orig_h
-
-            if orig_ratio > target_ratio:
-                # Image is wider: crop sides (center crop)
-                new_w = int(orig_h * target_ratio)
-                left = (orig_w - new_w) // 2
-                crop_box = (left, 0, left + new_w, orig_h)
-            else:
-                # Image is taller: crop top/bottom (12% offset from top for headshots)
-                new_h = int(orig_w / target_ratio)
-                top = int((orig_h - new_h) * 0.12)
-                crop_box = (0, max(0, top), orig_w, min(orig_h, top + new_h))
-
-            cropped = va_raw.crop(crop_box).resize(
-                (total_w, img_h), Image.Resampling.LANCZOS
-            )
+            cropped = _crop_to_face(va_raw, total_w, img_h)
             top_container.paste(cropped, (0, 0))
         except Exception as e:
             logger.warning(f"Failed to process VA photo {va_img_path}: {e}")
@@ -72,36 +199,54 @@ def _build_va_card(
         dark_text_color = (255, 255, 255, 255)
         sub_text_color = (235, 235, 245, 230)
 
-    try:
-        font_title = ImageFont.truetype("arialbd.ttf", 20)
-        font_subtitle = ImageFont.truetype("arial.ttf", 15)
-    except Exception:
-        try:
-            font_title = ImageFont.truetype("arial.ttf", 20)
-            font_subtitle = ImageFont.truetype("arial.ttf", 15)
-        except Exception:
-            font_title = ImageFont.load_default()
-            font_subtitle = ImageFont.load_default()
+    # Reserve the padding and the gap between the names first, then size the text
+    # to whatever is left. Sizing the text first leaves the two lines crammed
+    # together against the banner edges.
+    text_width = int(total_w * _BANNER_TEXT_WIDTH)
+    pad = int(banner_height * _BANNER_PAD)
+    gap = int(banner_height * _BANNER_LINE_GAP) if subtitle_text else 0
+    available = max(1, banner_height - 2 * pad - gap)
+
+    if subtitle_text:
+        title_budget = int(available * 0.58)
+        subtitle_budget = available - title_budget
+    else:
+        title_budget, subtitle_budget = available, 0
+
+    font_title = _fit_font(
+        title_text, text_width, title_budget, font_dir=font_dir
+    )
+    font_subtitle = (
+        _fit_font(subtitle_text, text_width, subtitle_budget, font_dir=font_dir)
+        if subtitle_text
+        else font_title
+    )
 
     t_bbox = font_title.getbbox(title_text)
     s_bbox = font_subtitle.getbbox(subtitle_text) if subtitle_text else (0, 0, 0, 0)
 
-    t_w = t_bbox[2] - t_bbox[0]
-    t_h = t_bbox[3] - t_bbox[1]
-    s_w = s_bbox[2] - s_bbox[0]
-    s_h = s_bbox[3] - s_bbox[1]
+    t_w, t_h = t_bbox[2] - t_bbox[0], t_bbox[3] - t_bbox[1]
+    s_w, s_h = s_bbox[2] - s_bbox[0], s_bbox[3] - s_bbox[1]
 
-    line_spacing = 4
-    text_block_h = t_h + (line_spacing + s_h if subtitle_text else 0)
-    start_y = max(4, int((banner_height - text_block_h) // 2 - 2))
+    # Centre the block on the banner, measuring from the ink rather than the em
+    # box so the visible gap matches the one asked for.
+    text_block_h = t_h + (gap + s_h if subtitle_text else 0)
+    start_y = max(pad, (banner_height - text_block_h) // 2)
 
     t_x = (total_w - t_w) // 2
-    draw_b.text((t_x, start_y), title_text, font=font_title, fill=dark_text_color)
+    draw_b.text(
+        (t_x, start_y - t_bbox[1]), title_text, font=font_title, fill=dark_text_color
+    )
 
     if subtitle_text:
-        s_y = start_y + t_h + line_spacing
+        s_y = start_y + t_h + gap
         s_x = (total_w - s_w) // 2
-        draw_b.text((s_x, s_y), subtitle_text, font=font_subtitle, fill=sub_text_color)
+        draw_b.text(
+            (s_x, s_y - s_bbox[1]),
+            subtitle_text,
+            font=font_subtitle,
+            fill=sub_text_color,
+        )
 
     # 3. Combine Top & Bottom flush
     card_raw = Image.new("RGBA", (total_w, card_h), (0, 0, 0, 0))
@@ -136,8 +281,12 @@ def generate_radio_overlay_image(
     :param canvas_size: Output image resolution (default 1920x1080)
     :return: Output Path
     """
+    font_dir: Optional[Path] = None
     if isinstance(speaker_map_or_path, (str, Path)):
         speaker_map = load_speaker_map(Path(speaker_map_or_path))
+        # Each event folder ships its own copy of the subtitling font next to the
+        # speaker map, so prefer that over whatever happens to be installed.
+        font_dir = Path(speaker_map_or_path).parent
     else:
         speaker_map = speaker_map_or_path
 
@@ -168,29 +317,24 @@ def generate_radio_overlay_image(
             canvas_width=canvas_w,
             canvas_height=canvas_h,
             card_width=260,
-            card_margin_left=30,
+            card_margin_left=int(entry.get("card_margin_left", 30)),
+            bar_margin_right=int(entry.get("bar_margin_right", 30)),
             text_gap=40,
+            y_offset=int(entry.get("y_offset", 0)),
         )
 
-        cx, cy, cw, ch = (
-            layout["card_x"],
-            layout["card_y"],
-            layout["card_width"],
-            layout["card_height"],
-        )
-
-        center_y = int(cy + ch / 2)
-        bar_h = 180
-        bar_y1 = center_y - (bar_h // 2)
-        bar_y2 = bar_y1 + bar_h
-        bar_x1 = cx + cw + 20
-        bar_x2 = canvas_w - 30
-
-        # Translucent dark charcoal background bar (approx 70% opacity)
+        # Bar geometry comes from the layout, not from arithmetic repeated here:
+        # the ASS styles take their margins from the same call, and a bar that
+        # disagrees with them puts the subtitle outside its own backdrop.
+        # Translucent dark charcoal background bar (approx 70% opacity by default)
+        bar_alpha = int(entry.get("bar_alpha", 175))
         bar_draw.rounded_rectangle(
-            [(bar_x1, bar_y1), (bar_x2, bar_y2)],
+            [
+                (layout["bar_x1"], layout["bar_y1"]),
+                (layout["bar_x2"], layout["bar_y2"]),
+            ],
             radius=14,
-            fill=(14, 14, 20, 175),
+            fill=(14, 14, 20, bar_alpha),
             outline=(255, 255, 255, 30),
             width=1,
         )
@@ -216,8 +360,10 @@ def generate_radio_overlay_image(
             canvas_width=canvas_w,
             canvas_height=canvas_h,
             card_width=260,
-            card_margin_left=30,
+            card_margin_left=int(entry.get("card_margin_left", 30)),
+            bar_margin_right=int(entry.get("bar_margin_right", 30)),
             text_gap=40,
+            y_offset=int(entry.get("y_offset", 0)),
         )
 
         cx, cy, cw, ch = (
@@ -233,8 +379,9 @@ def generate_radio_overlay_image(
             subtitle_text=character if character else "",
             color_hex=color_hex,
             card_size=(cw, 330),
-            banner_height=70,
+            banner_height=88,
             radius=14,
+            font_dir=font_dir,
         )
 
         # Paste card onto main canvas centered in slot Y

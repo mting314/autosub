@@ -1,9 +1,18 @@
+import re
 from pathlib import Path
 from typing import Literal, NamedTuple
 import pyass
 
 from autosub.core.schemas import SubtitleCue, SubtitleDocument, SubtitleLine
-from autosub.core.speaker_map import hex_to_pyass_color, remap_speaker_labels
+from autosub.core.speaker_map import (
+    build_slot_lookup,
+    build_style_name_lookup,
+    calculate_speaker_slot_layout,
+    hex_to_pyass_color,
+    remap_speaker_labels,
+    slot_style,
+    slot_styles_for_map,
+)
 
 # Script resolution the styles are authored against (1080p). Must be written into the
 # header — see the note in _script_from_entries.
@@ -32,10 +41,9 @@ def generate_ass_file(
     Converts a list of SubtitleLine objects into a pyass Script and saves it to disk.
     Automatically generates unique styles per speaker.
 
-    If speaker_map is provided, uses character names and specified colors
-    instead of raw API labels with auto-colors.
+    If speaker_map is provided, styles are named after the mapped speakers and
+    use their configured colors instead of raw labels with generated colors.
     """
-    # Remap raw speaker labels to character names before building styles
     if speaker_map:
         remap_speaker_labels(lines, speaker_map)
 
@@ -102,6 +110,28 @@ def render_ass_document(
     )
 
 
+_POS_TAG_RE = re.compile(r"\\pos\(\s*-?[\d.]+\s*,\s*-?[\d.]+\s*\)")
+_EMPTY_OVERRIDE_BLOCK_RE = re.compile(r"\{\s*\}")
+
+
+def strip_pos_tags(script: pyass.Script) -> int:
+    """Remove baked-in \\pos overrides, returning how many were dropped.
+
+    Earlier versions wrote the slot position into the event text. That position
+    came from the cue's speaker rather than the Style the event references, so
+    retagging a speaker in Aegisub recoloured the line and left it in the old
+    speaker's box. The slot lives in the style's margins now, and a leftover
+    \\pos would override them.
+    """
+    removed = 0
+    for event in script.events:
+        text, count = _POS_TAG_RE.subn("", event.text)
+        if count:
+            event.text = _EMPTY_OVERRIDE_BLOCK_RE.sub("", text)
+            removed += count
+    return removed
+
+
 def write_ass_script(script: pyass.Script, output_path: Path) -> None:
     # Auto-link project background overlay for Aegisub if present.
     output_dir = Path(output_path).parent
@@ -124,7 +154,16 @@ def _cue_text_for_mode(cue: SubtitleCue, mode: AssRenderMode) -> str:
     if mode == "final":
         return final
     if mode == "bilingual":
-        return rf"{{\fs24\a6}}{source}{{\N}}{{\fs48\a2}}{final}"
+        # \N has to sit outside the override block. Inside one it is not a line
+        # break but an unknown tag, so libass drops it and the two languages run
+        # together on a single line (verified by render). The legacy \a alignment
+        # overrides are gone with it: they fought the per-slot alignment the
+        # speaker styles set, dragging bilingual overlay lines out of their box.
+        if not source:
+            # A cue whose translation was split carries the source on the first
+            # half only; the rest would otherwise render a blank top row.
+            return rf"{{\fs48}}{final}"
+        return rf"{{\fs24}}{source}\N{{\fs48}}{final}"
     raise ValueError(f"Unknown ASS render mode: {mode}")
 
 
@@ -160,20 +199,16 @@ def _script_from_entries(
     # Build lookups from speaker_map (raw label / name → slot, color, mapped name)
     map_colors: dict[str, pyass.Color] = {}
     map_slots: dict[str, int] = {}
-    raw_to_name: dict[str, str] = {}
+    raw_to_name: dict[str, str] = build_style_name_lookup(speaker_map)
 
     if speaker_map:
         for label, entry in speaker_map.items():
             spk_name = entry.get("name", label)
-            raw_to_name[label] = spk_name
-            raw_to_name[spk_name] = spk_name
             if entry.get("color"):
                 color_val = hex_to_pyass_color(entry["color"])
                 map_colors[label] = color_val
                 map_colors[spk_name] = color_val
-            if entry.get("slot") is not None:
-                map_slots[label] = entry["slot"]
-                map_slots[spk_name] = entry["slot"]
+        map_slots.update(build_slot_lookup(speaker_map))
 
     total_slots = (
         max([s for s in map_slots.values() if s is not None] or [1])
@@ -181,6 +216,7 @@ def _script_from_entries(
         else len(unique_speakers)
     )
 
+    positioned_styles = slot_styles_for_map(speaker_map) if speaker_map else {}
     styles = []
     speaker_origin_to_style_map = {}
     for i, speaker_name in enumerate(sorted(unique_speakers)):
@@ -192,24 +228,13 @@ def _script_from_entries(
         )
 
         slot = map_slots.get(speaker_name, map_slots.get(resolved_name))
-        if slot is not None:
-            from autosub.core.speaker_map import calculate_speaker_slot_layout
-
-            layout = calculate_speaker_slot_layout(slot=slot, total_slots=total_slots)
-            st = pyass.Style(
-                name=style_name,
-                fontName="Arial",
-                fontSize=54,
-                isBold=True,
-                primaryColor=c,
-                outlineColor=pyass.Color(r=0, g=0, b=0, a=0),
-                backColor=pyass.Color(r=0, g=0, b=0, a=0),
-                outline=2.0,
-                shadow=2.0,
-                alignment=pyass.Alignment.CENTER_LEFT,
-                marginL=layout["text_x"],
-                marginR=80,
-                marginV=0,
+        if style_name in positioned_styles:
+            st = positioned_styles[style_name]
+        elif slot is not None:
+            st = slot_style(
+                style_name,
+                c,
+                calculate_speaker_slot_layout(slot=slot, total_slots=total_slots),
             )
         else:
             st = pyass.Style(
@@ -241,14 +266,11 @@ def _script_from_entries(
         )
         event_name = entry.role or (resolved_name if resolved_name else "")
 
-        slot = map_slots.get(assigned_speaker, map_slots.get(resolved_name))
-        if slot is not None:
-            from autosub.core.speaker_map import calculate_speaker_slot_layout
-
-            layout = calculate_speaker_slot_layout(slot=slot, total_slots=total_slots)
-            event_text = f"{{\\pos({layout['text_x']},{layout['text_y']})}}{entry.text}"
-        else:
-            event_text = entry.text
+        # No \pos: the slot lives in the style's margins. A \pos here would be
+        # derived from the cue's speaker rather than the event's Style, so
+        # retagging a line in Aegisub would recolour it and leave it in the old
+        # speaker's box.
+        event_text = entry.text
 
         if entry.corner:
             pyass_events.append(

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pyass
 
 from autosub.core.schemas import SubtitleLine, TranscribedWord
@@ -235,6 +237,62 @@ color = "#A0D0FF"
     assert result["1"]["color"] == "#A0D0FF"
 
 
+def test_speaker_map_avatar_resolves_beside_the_map(tmp_path, monkeypatch):
+    """An avatar next to the speaker map is found from any working directory.
+
+    Speaker maps get read from wherever the pipeline happens to be running — a git
+    worktree, or a remote box the project folder was copied onto — so an avatar path
+    that only resolves from the repo root is a silently blank card waiting to happen.
+    """
+    project = tmp_path / "project"
+    (project / "assets").mkdir(parents=True)
+    avatar = project / "assets" / "host.png"
+    avatar.write_bytes(b"not really a png")
+
+    map_file = project / "speaker_map.toml"
+    map_file.write_text(
+        '[speakers."0"]\nname = "A Host"\navatar = "assets/host.png"\n',
+        encoding="utf-8",
+    )
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    result = load_speaker_map(map_file)
+    assert Path(result["0"]["avatar"]) == avatar
+
+
+def test_speaker_map_avatar_prefers_the_working_directory(tmp_path, monkeypatch):
+    """The existing repo-root-relative maps keep winning over the beside-map fallback."""
+    project = tmp_path / "project"
+    project.mkdir()
+    map_file = project / "speaker_map.toml"
+    map_file.write_text(
+        '[speakers."0"]\nname = "A Host"\navatar = "assets/host.png"\n',
+        encoding="utf-8",
+    )
+    # Same relative path exists both beside the map and under the working directory.
+    for root in (project, tmp_path / "cwd"):
+        (root / "assets").mkdir(parents=True, exist_ok=True)
+        (root / "assets" / "host.png").write_bytes(b"not really a png")
+
+    monkeypatch.chdir(tmp_path / "cwd")
+    result = load_speaker_map(map_file)
+    assert Path(result["0"]["avatar"]) == Path("assets/host.png")
+
+
+def test_speaker_map_avatar_kept_verbatim_when_missing(tmp_path):
+    """An unresolvable avatar is reported as written, so the warning names the real path."""
+    map_file = tmp_path / "speaker_map.toml"
+    map_file.write_text(
+        '[speakers."0"]\nname = "A Host"\navatar = "assets/nope.png"\n',
+        encoding="utf-8",
+    )
+    result = load_speaker_map(map_file)
+    assert result["0"]["avatar"] == "assets/nope.png"
+
+
 def test_load_speaker_map_missing_color(tmp_path):
     toml_content = """\
 [speakers."1"]
@@ -310,6 +368,22 @@ def test_build_speaker_prompt_with_characters():
     assert result.startswith("Speakers in this recording:")
 
 
+def test_build_speaker_prompt_says_the_hosts_are_not_in_character():
+    """Naming a character invites the translator to read the show as the character.
+
+    The hosts are the voice actors talking about their own lives, so the list has
+    to say so or first-person lines get rendered in the character's voice.
+    """
+    speaker_map = {
+        "0": {"name": "Suzuki Minori", "character": "Ena Shinonome", "color": None},
+    }
+    result = build_speaker_prompt(speaker_map)
+
+    assert "voice actors themselves" in result
+    assert "not in character" in result
+    assert "a role they play" in result
+
+
 def test_build_speaker_prompt_without_characters():
     speaker_map = {
         "0": {"name": "Speaker A", "character": None, "color": None},
@@ -317,6 +391,8 @@ def test_build_speaker_prompt_without_characters():
     result = build_speaker_prompt(speaker_map)
     assert "- Speaker A" in result
     assert "voice of" not in result
+    # No character named, so there is no character/performer confusion to head off.
+    assert "not in character" not in result
 
 
 # --- Speaker review flow tests ---
@@ -400,7 +476,12 @@ def test_many_to_one_speaker_mapping():
 
 
 def test_generator_slot_ass_positions(tmp_path):
-    """Verify generate_ass_file includes ASS \\pos tags for slot-mapped speakers."""
+    """Slot position must live in the style, so retagging in Aegisub moves the line.
+
+    A \\pos in the event text is derived from the cue's speaker, not from the
+    Style the event actually references, so the two drift apart the moment a
+    human corrects a speaker.
+    """
     from autosub.pipeline.format.generator import generate_ass_file
 
     lines = [
@@ -424,10 +505,15 @@ def test_generator_slot_ass_positions(tmp_path):
 
     events = script.events
     assert len(events) == 2
-    assert r"\pos(" in events[0].text
-    assert r"\pos(" in events[1].text
     assert events[0].style == "Date Sayuri"
     assert events[1].style == "Liyuu"
+    assert all(r"\pos(" not in event.text for event in events)
+
+    styles = {style.name: style for style in script.styles}
+    assert styles["Date Sayuri"].alignment == pyass.Alignment.TOP_LEFT
+    # Slot 1 sits above slot 2, and both clear the avatar card column.
+    assert styles["Date Sayuri"].marginV < styles["Liyuu"].marginV
+    assert styles["Date Sayuri"].marginL == styles["Liyuu"].marginL > 0
 
 
 def test_per_speaker_timing_rules_overlapping():
@@ -462,3 +548,62 @@ def test_chirp2_diarization_rejected():
             num_speakers=2,
             transcription_backend="chirp_2",
         )
+
+
+def test_labels_sharing_a_slot_are_not_allowed_to_overlap():
+    """Two diarization labels for one person share a box and must not stack."""
+    from autosub.pipeline.format.timing import apply_timing_rules
+
+    # Labels "0" and "4" are the same person, so both render in slot 1.
+    speaker_map = {
+        "0": {"name": "Sakakura Sakura", "slot": 1},
+        "4": {"name": "Sakakura Sakura", "slot": 1},
+        "2": {"name": "Ookuma Wakana", "slot": 2},
+    }
+    lines = [
+        SubtitleLine(text="first", start_time=1.0, end_time=9.0, speaker="0"),
+        SubtitleLine(text="second", start_time=4.0, end_time=6.0, speaker="4"),
+    ]
+    processed = apply_timing_rules(lines, speaker_map=speaker_map)
+
+    first = next(ln for ln in processed if ln.text == "first")
+    second = next(ln for ln in processed if ln.text == "second")
+    assert first.end_time <= second.start_time
+
+
+def test_different_slots_still_allow_concurrent_dialogue():
+    """De-overlapping is per slot, so separate boxes keep talking over each other."""
+    from autosub.pipeline.format.timing import apply_timing_rules
+
+    speaker_map = {
+        "0": {"name": "Sakakura Sakura", "slot": 1},
+        "2": {"name": "Ookuma Wakana", "slot": 2},
+    }
+    lines = [
+        SubtitleLine(text="slot one", start_time=1.0, end_time=9.0, speaker="0"),
+        SubtitleLine(text="slot two", start_time=4.0, end_time=6.0, speaker="2"),
+    ]
+    processed = apply_timing_rules(lines, speaker_map=speaker_map)
+
+    one = next(ln for ln in processed if ln.text == "slot one")
+    two = next(ln for ln in processed if ln.text == "slot two")
+    assert two.start_time < one.end_time
+
+
+def test_simultaneous_lines_in_one_slot_merge_instead_of_stacking():
+    """With no room to truncate into, both texts survive in a single event."""
+    from autosub.pipeline.format.timing import apply_timing_rules
+
+    speaker_map = {
+        "0": {"name": "Sakakura Sakura", "slot": 1},
+        "4": {"name": "Sakakura Sakura", "slot": 1},
+    }
+    lines = [
+        SubtitleLine(text="alpha", start_time=5.00, end_time=5.80, speaker="0"),
+        SubtitleLine(text="bravo", start_time=5.02, end_time=5.90, speaker="4"),
+    ]
+    processed = apply_timing_rules(lines, speaker_map=speaker_map)
+
+    assert len(processed) == 1
+    assert "alpha" in processed[0].text
+    assert "bravo" in processed[0].text
