@@ -408,8 +408,9 @@ vocab = ["セカラジ"]
     try:
         data = load_unified_profile("show")
 
-        # Vocab accumulates from both bases, then the child, in extends order.
-        assert data["vocab"] == ["ラジオネーム", "プロセカ", "セカラジ"]
+        # Vocab accumulates from the child and both bases, most specific first, so a
+        # vocab limit trims the generic base terms before the show's own words.
+        assert data["vocab"] == ["セカラジ", "プロセカ", "ラジオネーム"]
 
         # Prompt fragments concatenate in the same order, so the show's own framing
         # comes last and reads as the most specific instruction.
@@ -579,3 +580,20 @@ def test_inline_prompt_strings_do_not_emit_deprecation_warning(tmp_path, caplog)
         assert "DEPRECATED" not in caplog.text
     finally:
         autosub.core.profile.Path = original_path
+
+
+def test_inherited_vocab_keeps_each_term_once_in_its_first_place():
+    from autosub.core.profile import _merge_profiles
+
+    def stages(vocab):
+        return {
+            "transcribe": {"vocab": vocab},
+            "format": {},
+            "translate": {},
+            "postprocess": {},
+        }
+
+    merged = _merge_profiles(
+        stages(["Fes×LIVE", "蓮ノ空"]), stages(["アンコール", "Fes×LIVE"])
+    )
+    assert merged["transcribe"]["vocab"] == ["アンコール", "Fes×LIVE", "蓮ノ空"]

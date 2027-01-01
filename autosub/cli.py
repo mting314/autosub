@@ -516,7 +516,8 @@ def transcribe(
         )
         profile_corners = list(profile_data.get("corners", []) or [])
     if vocab:
-        final_vocab.extend(vocab)
+        # Explicit hints lead the profile's, so a vocab limit never drops them.
+        final_vocab[:0] = vocab
 
     try:
         result = transcribe_main.transcribe(
@@ -1698,7 +1699,8 @@ def run(
             raise typer.Exit(code=1)
 
     if vocab:
-        final_vocab.extend(vocab)
+        # Explicit hints lead the profile's, so a vocab limit never drops them.
+        final_vocab[:0] = vocab
 
     # Loaded once and used twice: to style the .ass by speaker at format time,
     # and to tell the translator who is in the room.
