@@ -99,10 +99,15 @@ COMPLEMENTIZERS = {
     "where",
     "who",
 }
-# A subordinator straight after one of these is not opening a clause: it is a
-# determiner or an object ("stood on that stage", "where that kind of thing",
-# "in which"). Breaking before it would end the line on the binding word.
-_BINDING_WORDS = frozenset(PREPOSITIONS) | frozenset(SUBORD) | {"of", "for", "to", "by", "like"}
+# A subordinator straight after one of these is not opening a clause, or the
+# break would strand the word before it: "stood on that stage", "where that kind
+# of thing", "in which", "for a while", "so that", "and when it's ready".
+_BINDING_WORDS = (
+    frozenset(PREPOSITIONS)
+    | frozenset(SUBORD)
+    | frozenset(COORD)
+    | {"of", "for", "to", "by", "like", "a", "an", "the"}
+)
 SENT_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'])|(?<=\.\.\.)\s+")
 
 # Dependency labels that bind two tokens into one tight unit — a break must never
@@ -286,7 +291,8 @@ def _candidates_regex(prose: str) -> list[tuple[int, float]]:
     for c in SUBORD:
         for m in re.finditer(rf"\b{c} ", prose):
             before = prose[: m.start()].split()
-            # Compared with punctuation attached, so "come on, that's it" still breaks.
+            # Compared with punctuation attached: in "come on, that is" the
+            # previous word is "on,", so the break before "that" survives.
             if before and before[-1].lower() not in _BINDING_WORDS:
                 out.append((m.start(), -20.0))
     for p in PREPOSITIONS:

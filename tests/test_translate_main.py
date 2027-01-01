@@ -1257,9 +1257,24 @@ def test_regex_never_breaks_between_a_preposition_and_its_object():
     from autosub.pipeline.translate.linebreak import wrap_line
 
     text = "I stood on that stage literally praying I'd make it through the songs."
-    wrapped = wrap_line(text, nlp=None, max_chars=65)
-    assert wrapped is not None
-    assert not wrapped.split("\\N")[0].endswith(" on")
+    assert wrap_line(text, nlp=None, max_chars=65) == (
+        "I stood on that stage literally praying I'd make it\\Nthrough the songs."
+    )
+
+
+@pytest.mark.parametrize(
+    "text, stranded",
+    [
+        ("I'll call you back tomorrow morning and when it's ready we can talk it over", " and"),
+        ("We stayed at the studio practicing for a while after everyone had gone home", " a"),
+        ("We practiced every single day so that the audience would never notice", " so"),
+    ],
+)
+def test_regex_never_strands_the_word_before_a_subordinator(text, stranded):
+    from autosub.pipeline.translate.linebreak import wrap_line
+
+    wrapped = wrap_line(text, nlp=None, max_chars=42)
+    assert wrapped is None or not wrapped.split("\\N")[0].endswith(stranded)
 
 
 def test_regex_keeps_a_subordinator_with_the_word_it_follows():
