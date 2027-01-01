@@ -28,12 +28,14 @@ dependencies = [
 whisperx = [
     "whisperx>=3.8.5",
 ]
-# Dependency-parse engine for Netflix-style line breaking. The model ships
-# separately: `python -m spacy download en_core_web_sm`. Without either, the
-# translate stage falls back to the regex engine, a coarser approximation of
-# the same rules.
+# Dependency-parse engine for Netflix-style line breaking, with its English
+# model. The model is not on PyPI, so it is a direct reference to its release
+# wheel, which every installer honours. Install with `uv sync --extra linebreak`
+# (a plain `uv sync` removes it). Without this extra, the translate stage falls
+# back to the regex engine, a coarser approximation of the same rules.
 linebreak = [
     "spacy>=3.8.0",
+    "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
 ]
 
 [project.scripts]
@@ -42,6 +44,10 @@ autosub = "autosub.cli:app"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+# The linebreak extra pins the spaCy model by URL.
+allow-direct-references = true
 
 [dependency-groups]
 dev = [

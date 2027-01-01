@@ -1252,6 +1252,56 @@ def test_never_strands_a_coordinator_without_a_comma():
         assert not prose[:idx].strip().endswith(("and", "but", "or"))
 
 
+def test_regex_never_breaks_between_a_preposition_and_its_object():
+    """'that' after 'on' is a determiner; the regex engine used to break 'I stood on | that stage'."""
+    from autosub.pipeline.translate.linebreak import wrap_line
+
+    text = "I stood on that stage literally praying I'd make it through the songs."
+    assert wrap_line(text, nlp=None, max_chars=65) == (
+        "I stood on that stage literally praying I'd make it\\Nthrough the songs."
+    )
+
+
+@pytest.mark.parametrize(
+    "text, stranded",
+    [
+        (
+            "I'll call you back tomorrow morning and when it's ready we can talk it over",
+            " and",
+        ),
+        (
+            "We stayed at the studio practicing for a while after everyone had gone home",
+            " a",
+        ),
+        (
+            "We practiced every single day so that the audience would never notice",
+            " so",
+        ),
+    ],
+)
+def test_regex_never_strands_the_word_before_a_subordinator(text, stranded):
+    from autosub.pipeline.translate.linebreak import wrap_line
+
+    wrapped = wrap_line(text, nlp=None, max_chars=42)
+    assert wrapped is None or not wrapped.split("\\N")[0].endswith(stranded)
+
+
+def test_regex_keeps_a_subordinator_with_the_word_it_follows():
+    """'where that kind of thing' is one clause; break before 'where', not after it."""
+    from autosub.pipeline.translate.linebreak import wrap_line
+
+    text = "We get to sing songs where that kind of thing happens pretty often."
+    assert wrap_line(text, nlp=None, max_chars=65) == (
+        "We get to sing songs\\Nwhere that kind of thing happens pretty often."
+    )
+
+
+def test_regex_still_breaks_before_a_clause_opening_that():
+    assert _wrap(
+        "Everyone kept telling me that the song was too hard to sing live"
+    ) == ("Everyone kept telling me\\Nthat the song was too hard to sing live")
+
+
 def test_unbreakable_long_line_returns_none_for_event_splitting():
     """A long run with no legal boundary must not be broken arbitrarily."""
     assert _wrap("aaaaaaaaaa " * 12) is None

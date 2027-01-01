@@ -38,10 +38,12 @@ COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /usr/local/bin/
 
 WORKDIR /app
 
+# The linebreak extra (spaCy + its English model) gives translate the
+# dependency-parse line breaker instead of the regex fallback.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN uv sync --frozen --no-dev --extra linebreak --no-install-project
 
 COPY . .
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev --extra linebreak
 
-ENTRYPOINT ["uv", "run", "--frozen", "--no-dev", "autosub"]
+ENTRYPOINT ["uv", "run", "--frozen", "--no-dev", "--extra", "linebreak", "autosub"]
