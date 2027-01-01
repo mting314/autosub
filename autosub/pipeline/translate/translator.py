@@ -98,7 +98,7 @@ class VertexTranslator(BaseTranslator, BaseStructuredLLM):
             f"12. Only use single quotes for contractions. Anywhere else, always use double quotation marks.\n"
             f"13. If a name is a Japanese name, preserve Japanese name order when translating.\n"
             f"14. Do not use the em-dash character (—) in translations. When separating clauses, prefer to end the current sentence or use a comma to separate causes while making it sound natural in English. Use ellipsis only if the speaker is trailing off before starting the next line.\n"
-            f"15. Unwrap Japanese nominalizers and shell-noun relative clauses (e.g., 〜な現場/場所/ところ/こと/感じ/人): never translate them into stiff English 'this is a [studio/place/moment] where...' or 'she is a person who...' wrappers. Turn the implied actor or setting into a direct active subject or natural adverbial (e.g., 'the staff here lets us...', 'in moments like that, I...', 'she always...'), keeping the natural clause order across adjacent subtitle lines.\n"
+            f'15. Unwrap Japanese nominalizers and shell-noun relative clauses (e.g., 〜な現場/場所/ところ/こと/感じ/人): never translate them into stiff English "this is a [studio/place/moment] where..." or "she is a person who..." wrappers. Turn the implied actor or setting into a direct active subject or natural adverbial (e.g., "the staff here lets us...", "in moments like that, I...", "she always..."), keeping the natural clause order across adjacent subtitle lines.\n'
         )
         if self.system_prompt:
             instruction += (
