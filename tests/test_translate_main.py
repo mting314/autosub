@@ -1265,9 +1265,18 @@ def test_regex_never_breaks_between_a_preposition_and_its_object():
 @pytest.mark.parametrize(
     "text, stranded",
     [
-        ("I'll call you back tomorrow morning and when it's ready we can talk it over", " and"),
-        ("We stayed at the studio practicing for a while after everyone had gone home", " a"),
-        ("We practiced every single day so that the audience would never notice", " so"),
+        (
+            "I'll call you back tomorrow morning and when it's ready we can talk it over",
+            " and",
+        ),
+        (
+            "We stayed at the studio practicing for a while after everyone had gone home",
+            " a",
+        ),
+        (
+            "We practiced every single day so that the audience would never notice",
+            " so",
+        ),
     ],
 )
 def test_regex_never_strands_the_word_before_a_subordinator(text, stranded):
@@ -1288,9 +1297,9 @@ def test_regex_keeps_a_subordinator_with_the_word_it_follows():
 
 
 def test_regex_still_breaks_before_a_clause_opening_that():
-    assert _wrap("Everyone kept telling me that the song was too hard to sing live") == (
-        "Everyone kept telling me\\Nthat the song was too hard to sing live"
-    )
+    assert _wrap(
+        "Everyone kept telling me that the song was too hard to sing live"
+    ) == ("Everyone kept telling me\\Nthat the song was too hard to sing live")
 
 
 def test_unbreakable_long_line_returns_none_for_event_splitting():
