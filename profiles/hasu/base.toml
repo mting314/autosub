@@ -269,6 +269,8 @@ vocab = [
 
 # --- Song titles (official English, from llernote's song database data/song-info.json, series 6) ---
 # Gemini often writes a title by sound (七度五分 for 37.5℃, ツキマカゼ for ツキマカセ); those spellings follow the official ones.
+# Titles that are also everyday words (いったん, センパイ, ミルク, レム, アイデンティティ, アンブレラ) are in vocab only:
+# as forced translations they would turn ordinary speech into song titles.
 "Dream Believers" = "Dream Believers"
 "On your mark" = "On your mark"
 "水彩世界" = "Suisai Sekai"
@@ -306,7 +308,6 @@ vocab = [
 "Take It Over" = "Take It Over"
 "KNOT" = "KNOT"
 "飴色" = "Ameiro"
-"アイデンティティ" = "Identity"
 "ノンフィクションヒーローショー" = "Nonfiction Hero Show"
 "天才なのかもしれない" = "Tensai Nano Kamo Shirenai"
 "異次元★♥BIGBANG" = "Ijigen★♥BIGBANG"
@@ -314,7 +315,6 @@ vocab = [
 "ツバサ・ラ・リベルテ" = "Tsubasa・La・Liberte"
 "Link to the FUTURE" = "Link to the FUTURE"
 "青とシャボン" = "Ao to Shabon"
-"ミルク" = "Milk"
 "Special Thanks" = "Special Thanks"
 "ハッピー至上主義！" = "Happy Shijou Shugi!"
 "Pleasure Feather" = "Pleasure Feather"
@@ -345,7 +345,6 @@ vocab = [
 "ユメワズライ" = "Yume Wazurai"
 "Chu! Chocolate" = "Chu! Chocolate"
 "COMPASS" = "COMPASS"
-"レム" = "Rem"
 "恥は人生のかきすて" = "Haji wa Jinsei no Kakisute"
 "おいでよ！石川大観光" = "Oide yo! Ishikawa Daikankou"
 "恋景色昭和ロマン" = "Koigeshiki Shouwa Roman"
@@ -354,7 +353,6 @@ vocab = [
 "Love it! Wonderful Trip!" = "Love it! Wonderful Trip!"
 "アステリズム" = "Asterism"
 "いつでも、いつまでも" = "Itsudemo, Itsumademo"
-"いったん" = "Ittan"
 "Edelied" = "Edelied"
 "Celebration!" = "Celebration!"
 "アンペア" = "Ampere"
@@ -410,8 +408,6 @@ vocab = [
 "アイシイ" = "Aishii"
 "EdelinieN" = "EdelinieN"
 "金沢片恋慕" = "Kanazawa Katarenbo"
-"アンブレラ" = "Umbrella"
-"センパイ" = "Senpai"
 "ミアモーレ・ミーアキャット" = "Mi Amor・Meerkat"
 "A出るノート" = "A Deru Note"
 "一生に夢が咲くように" = "Hitoyo ni Yume ga Saku You ni"
