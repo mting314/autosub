@@ -176,10 +176,16 @@ def _normalize_format_normalizer(profile_name: str, value: object) -> dict[str, 
 def _merge_profiles(
     base: dict[str, dict], override: dict[str, dict]
 ) -> dict[str, dict]:
+    transcribe = _merge_stage_section(base["transcribe"], override["transcribe"])
+    # Unlike prompt fragments, a child's vocab leads: its terms are the most specific,
+    # so a vocab limit (Gemini's AUTOSUB_GEMINI_VOCAB_LIMIT) trims the parent's long
+    # tail rather than the show's own words.
+    transcribe["vocab"] = [
+        *override["transcribe"].get("vocab", []),
+        *base["transcribe"].get("vocab", []),
+    ]
     return {
-        "transcribe": _merge_stage_section(
-            base["transcribe"], override["transcribe"], append_list_keys=("vocab",)
-        ),
+        "transcribe": transcribe,
         "format": _merge_format_stage(base["format"], override["format"]),
         "translate": _merge_stage_section(
             base["translate"], override["translate"], append_list_keys=("prompt",)

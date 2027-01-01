@@ -408,8 +408,9 @@ vocab = ["セカラジ"]
     try:
         data = load_unified_profile("show")
 
-        # Vocab accumulates from both bases, then the child, in extends order.
-        assert data["vocab"] == ["ラジオネーム", "プロセカ", "セカラジ"]
+        # Vocab accumulates from the child and both bases, most specific first, so a
+        # vocab limit trims the generic base terms before the show's own words.
+        assert data["vocab"] == ["セカラジ", "プロセカ", "ラジオネーム"]
 
         # Prompt fragments concatenate in the same order, so the show's own framing
         # comes last and reads as the most specific instruction.
