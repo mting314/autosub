@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from typing import List, NamedTuple, Optional
 
 from autosub.core.schemas import (
@@ -567,10 +568,37 @@ def _close_screen_gaps(
     return spans
 
 
+def quick_turns(
+    cues: list[SubtitleCue], slot_lookup: dict[str, int], text_field: str = "final_text"
+) -> Iterator[tuple[SubtitleCue, SubtitleCue]]:
+    """Short, staggered overlaps to investigate, excluding unison and nested replies."""
+    visible = sorted(
+        (c for c in cues if (getattr(c, text_field, None) or "").strip()),
+        key=lambda c: (c.start_time, c.end_time),
+    )
+    for i, (left, right) in enumerate(zip(visible, visible[1:])):
+        if not left.start_time < right.start_time < left.end_time < right.end_time:
+            continue
+        if round((left.end_time - right.start_time) * 1000) > 250:
+            continue
+        slot = slot_key_for_speaker(left.speaker, slot_lookup)
+        if slot == slot_key_for_speaker(right.speaker, slot_lookup):
+            continue
+        # Do not break a continuous bar held through a short interjection.
+        if i + 2 < len(visible):
+            resume = visible[i + 2]
+            if (
+                slot_key_for_speaker(resume.speaker, slot_lookup) == slot
+                and resume.start_time == left.end_time
+            ):
+                continue
+        yield left, right
+
+
 class DisplayViolation(NamedTuple):
     """One way the finished document breaks an on-screen timing rule."""
 
-    kind: str  # "duration" | "overlap" | "gap"
+    kind: str  # "duration" | "overlap" | "gap" | "handoff"
     cue_id: str
     start_time: float
     detail: str
@@ -593,7 +621,8 @@ def check_display_invariants(
     1. no line on screen for less than min_duration_ms,
     2. never two lines sharing a slot at once,
     3. no gap within a slot short enough to read as a flash — a same-slot pair
-       either chains exactly or is at least min_gap_ms apart, never in between.
+       either chains exactly or is at least min_gap_ms apart, never in between,
+    4. no trailing padding over a quick turn confirmed by both cues' words.
 
     This deliberately reports rather than repairs. apply_timing_rules already owns
     these rules and enforces them with far more context — keyframes, video
@@ -699,6 +728,25 @@ def check_display_invariants(
                     f"short to read as a pause",
                 )
             )
+
+    if any(c.words for c in cues):
+        for left, right in quick_turns(cues, slot_lookup, text_field):
+            if not left.words or not right.words:
+                continue
+            cut = right.start_time
+            if (
+                max(w.end_time for w in left.words) <= cut
+                and cut <= min(w.start_time for w in right.words) < left.end_time
+            ):
+                violations.append(
+                    DisplayViolation(
+                        "handoff",
+                        left.id,
+                        cut,
+                        f"trailing padding overlaps the start of {right.id} by "
+                        f"{round((left.end_time - cut) * 1000)}ms",
+                    )
+                )
 
     violations.sort(key=lambda item: (item.start_time, item.kind))
     return violations

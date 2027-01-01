@@ -1,4 +1,5 @@
 import copy
+import json
 import typer
 import logging
 import tomllib
@@ -1899,6 +1900,46 @@ def run(
     logger.info(
         f"Pipeline completed successfully! Final output saved to {translated_ass_out}"
     )
+
+
+@app.command("qa-turns")
+def qa_turns_command(
+    ass: Path = typer.Argument(..., exists=True, dir_okay=False),
+    transcript: Path | None = typer.Option(
+        None,
+        "--transcript",
+        exists=True,
+        dir_okay=False,
+        help="Word-level transcript. Defaults to the matching *_transcript.json.",
+    ),
+    speaker_map: Path | None = typer.Option(
+        None,
+        "--speaker-map",
+        "-s",
+        exists=True,
+        dir_okay=False,
+        help="Defaults to speaker_map.toml beside the ASS.",
+    ),
+    min_duration_ms: int = typer.Option(500, "--min-duration-ms", min=1),
+    fix: bool = typer.Option(False, "--fix", help="Trim verified padding in place."),
+):
+    """Check quick speaker handoffs in edited ASS. Emit JSON and exit 1 for pending work."""
+    from autosub.tools.turn_qa import qa_turns
+
+    try:
+        result = qa_turns(
+            ass,
+            transcript=transcript,
+            speaker_map=speaker_map,
+            min_duration_ms=min_duration_ms,
+            fix=fix,
+        )
+    except (OSError, ValueError) as exc:
+        typer.echo(json.dumps({"ok": False, "error": str(exc)}))
+        raise typer.Exit(code=2) from exc
+    typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    if not result["ok"]:
+        raise typer.Exit(code=1)
 
 
 @app.command()

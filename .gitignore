@@ -262,6 +262,8 @@ __marimo__/
 *.txt
 *.tsv
 /projects
+# The subtitling-projects repo, checked out here as its own git repo
+/subtitling-projects/
 
 # Pipeline logs, traces, and temporary files
 *_logs/
