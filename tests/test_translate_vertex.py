@@ -162,6 +162,33 @@ def test_google_reasoning_effort_maps_minimal_for_supported_gemini_3_model():
     assert settings["google_thinking_config"] == {"thinking_level": "MINIMAL"}
 
 
+def test_reflow_splitter_sends_low_thinking_with_room_for_the_answer():
+    from autosub.pipeline.translate.reflow_llm import ReflowSplitter
+
+    splitter = ReflowSplitter(project_id="test-project")
+    config = splitter._get_model_config()
+    settings = splitter._build_google_model_settings(config)
+
+    assert config.model == "gemini-3.1-flash-lite"
+    # On Gemini 3, LOW is a thinking level with no fixed budget; it shares the
+    # output window with the batch's split pieces.
+    assert settings["google_thinking_config"] == {"thinking_level": "LOW"}
+    assert settings["max_tokens"] == 32768
+
+
+def test_google_reasoning_effort_maps_medium_for_gemini_3_1_flash_lite():
+    llm_medium = BaseStructuredLLM(
+        project_id="test-project",
+        model="gemini-3.1-flash-lite",
+        reasoning_effort=ReasoningEffort.MEDIUM,
+    )
+    settings_medium = llm_medium._build_google_model_settings(
+        llm_medium._get_model_config()
+    )
+    assert settings_medium["google_thinking_config"] == {"thinking_level": "MEDIUM"}
+    assert settings_medium["max_tokens"] == 32768
+
+
 def test_google_max_tokens_capped_for_flash_lite():
     llm = BaseStructuredLLM(
         project_id="test-project",

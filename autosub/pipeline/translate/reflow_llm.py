@@ -34,17 +34,20 @@ class ReflowSplit(BaseModel):
 
 class ReflowSplitter(BaseStructuredLLM):
     DEFAULT_MODELS = {
-        "google-vertex": "gemini-2.5-flash-lite",
+        "google-vertex": "gemini-3.1-flash-lite",
+        "anthropic-vertex": "claude-haiku-4-5",
         "anthropic": "claude-haiku-4-5",
         "openai": "gpt-5-mini",
+        "openrouter": "google/gemini-3.1-flash-lite",
         # Aliases track the latest model the local claude CLI offers.
         "claude-cli": "haiku",
     }
-    _DEFAULT_GOOGLE_MODEL = "gemini-2.5-flash-lite"
+    _DEFAULT_GOOGLE_MODEL = "gemini-3.1-flash-lite"
 
-    # Reflow output is small (just the split pieces) and lite models reject the
-    # 65536 default, so cap the output window well below any lite model's limit.
-    _MAX_OUTPUT_TOKENS = 8192
+    # Lite models reject the 65536 default. Match the shared flash-lite cap: on
+    # Gemini 3 a LOW effort is a thinking level with no fixed budget, and its
+    # thinking shares this window with the batch's split pieces.
+    _MAX_OUTPUT_TOKENS = 32768
 
     def __init__(
         self,

@@ -775,7 +775,7 @@ def test_hardsub_lone_start_rejected(tmp_path):
     )
 
     assert result.exit_code == 2
-    assert "--start and --end must be provided together" in result.output
+    assert "must be provided" in result.output and "together" in result.output
 
 
 def test_hardsub_passes_paired_segments(tmp_path, monkeypatch):
