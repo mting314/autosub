@@ -942,6 +942,46 @@ These keys are currently consumed by the formatter:
 
 No layout-related profile keys are currently wired into the CLI formatter.
 
+### Speaker handoff QA
+
+When one host finishes and the next takes over immediately, end the first
+subtitle at the start of the second. For example, in SekaRaji 72 Minori
+finishes “Like...” at 17:48.04, then Rina starts at 17:48.16. Cut Minori's
+subtitle at **17:48.16**. Its old end at 17:48.34 left both bars visible for
+180 ms. The resulting 580 ms cue clears the default 500 ms minimum.
+
+Postprocessing already repairs turns using cue words. The display checker
+also reports any confirmed short handoff left behind. After an editor or
+agent changes the ASS, run the check on that file directly.
+
+```sh
+uv run autosub qa-turns "Episode 72_final.ass"         # read-only
+uv run autosub qa-turns "Episode 72_final.ass" --fix   # apply verified cuts
+uv run autosub qa-turns "Episode 72_final.ass"         # verify the result
+```
+
+The command uses `speaker_map.toml` and `Episode 72_transcript.json` beside
+the ASS. Override them with `--speaker-map` and `--transcript`. Use word
+timestamps on the same timeline as the ASS. The tool checks dialogue in
+mapped styles, ignores drawings and comments, and matches speech by slot
+and time even after lines have been merged, split or reordered.
+
+The automatic pass considers staggered overlaps of up to 250 ms across
+different bars. It skips simultaneous starts, contained replies and
+continuous holds across interjections. A cut requires evidence that the
+outgoing speech ended by the incoming subtitle start and the next voice
+began during the overlap. Only the outgoing end changes. The tool protects
+the duration floor (`--min-duration-ms`, default 500), avoids pushing a
+cue above 30 characters per second and checks for new display violations
+before replacing the file.
+
+The JSON report includes physical line numbers, both speakers and texts,
+speech bounds and the proposed cut. A `review` item needs contextual or
+audio evidence. Preserve real talk-over and check ambiguous labels before
+editing. The process exits 0 for a completed check, 1 for pending cuts,
+review items or display violations, and 2 for input or execution errors.
+With `--fix`, verified edits can land even when other items need review.
+
 ### Interjection-Aware Gap Handling
 
 When diarization is enabled, the formatter detects short interjections (e.g. "うん", "そうだね") from one speaker that interrupt another speaker's continuous thought. Without this, speaker A's subtitle would flicker off and back on around the interjection.

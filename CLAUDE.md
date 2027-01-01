@@ -45,6 +45,11 @@ Stages exchange `SubtitleDocument` JSON (`autosub/core/schemas.py`); `.ass` file
 
 `autosub run` executes all four stages. Each stage can also run independently.
 
+For multi-speaker QA, follow [AGENTS.md](AGENTS.md) and run
+[`autosub qa-turns`](README.md#speaker-handoff-qa) on the edited ASS. A quick
+handoff should end the outgoing subtitle exactly at the incoming start when
+only padding overlaps. Keep actual simultaneous speech in separate bars.
+
 ## Key Concepts
 
 - **Profiles**: TOML files with `extends` inheritance. Searched: `profiles/local/` > `profiles/examples/` > `profiles/`. A profile not found anywhere is a hard error (`FileNotFoundError`), not a silent warning.
