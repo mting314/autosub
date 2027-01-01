@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Literal
@@ -37,20 +38,50 @@ GEMINI_API_KEY_ENV = "GEMINI_API_KEY"
 MAX_CONCURRENT_GEMINI_CHUNKS = 6
 FREE_TIER_CONCURRENT_CHUNKS = 2
 MAX_CHUNK_ATTEMPTS = 3
-# A 429 (per-minute cap) is retried after a minute, up to this many times, without spending the
-# ordinary attempts. A daily cap ("per day" in the message) isn't retried: rerun tomorrow, finished
-# chunks are checkpointed.
-MAX_RATE_LIMIT_WAITS = int(os.environ.get("AUTOSUB_GEMINI_RATE_LIMIT_WAITS", "10"))
+# A 429 (per-minute cap) is retried after a minute, up to AUTOSUB_GEMINI_RATE_LIMIT_WAITS times
+# (default 10), without spending the ordinary attempts. A daily cap ("per day" in the message) isn't
+# retried: rerun tomorrow, finished chunks are checkpointed.
+DEFAULT_RATE_LIMIT_WAITS = 10
 RATE_LIMIT_WAIT_SECONDS = 65.0
 
 
+def _env_int(name: str, default: int, minimum: int = 1) -> int:
+    """An integer knob, read at call time (after .env is loaded). A bad value warns and falls back to
+    the default rather than breaking every transcribe backend."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("Ignoring %s=%r (not an integer); using %d.", name, raw, default)
+        return default
+    if value < minimum:
+        logger.warning("Ignoring %s=%d (below %d); using %d.", name, value, minimum, default)
+        return default
+    return value
+
+
 def _max_concurrent_chunks() -> int:
-    """AUTOSUB_GEMINI_CONCURRENCY, else 2 with an API key (low per-minute caps) or 6 on Vertex. Read at
-    call time, after .env is loaded."""
-    raw = os.environ.get("AUTOSUB_GEMINI_CONCURRENCY", "").strip()
-    if raw:
-        return max(1, int(raw))
-    return FREE_TIER_CONCURRENT_CHUNKS if os.environ.get(GEMINI_API_KEY_ENV, "").strip() else MAX_CONCURRENT_GEMINI_CHUNKS
+    """AUTOSUB_GEMINI_CONCURRENCY, else 2 with an API key (low per-minute caps) or 6 on Vertex."""
+    default = (
+        FREE_TIER_CONCURRENT_CHUNKS
+        if os.environ.get(GEMINI_API_KEY_ENV, "").strip()
+        else MAX_CONCURRENT_GEMINI_CHUNKS
+    )
+    return _env_int("AUTOSUB_GEMINI_CONCURRENCY", default)
+
+
+# Requests in flight are capped process-wide, not per transcribe_file call: time ranges transcribe in
+# parallel, and the free tier's per-minute cap is per key.
+_request_slots: dict[int, threading.BoundedSemaphore] = {}
+_request_slots_lock = threading.Lock()
+
+
+def _request_slot() -> threading.BoundedSemaphore:
+    cap = _max_concurrent_chunks()
+    with _request_slots_lock:
+        return _request_slots.setdefault(cap, threading.BoundedSemaphore(cap))
 
 
 class GeminiDailyQuotaError(RuntimeError):
@@ -72,9 +103,9 @@ def _status(exc: Exception) -> int | None:
 
 
 def _is_billing(exc: Exception) -> bool:
-    """402: the key's project bills by prepaid credit and has none left (not a free-tier key)."""
-    status = _status(exc)
-    return status == 402 or (status is None and "prepayment credits" in str(exc))
+    """The key's project bills by prepaid credit and has none left (not a free-tier key). Reported as
+    402, or with the prepayment message under another status such as 429, where waiting never helps."""
+    return _status(exc) == 402 or "prepayment credits" in str(exc).lower()
 
 
 def _is_rate_limit(exc: Exception) -> bool:
@@ -318,7 +349,7 @@ def _build_chunk_prompt(
     if vocabulary:
         # AUTOSUB_GEMINI_VOCAB_LIMIT (default 100): a profile with a long list of names (a franchise's
         # song titles) raises it so Gemini spells them as written rather than by sound.
-        limit = int(os.environ.get("AUTOSUB_GEMINI_VOCAB_LIMIT", "100") or 100)
+        limit = _env_int("AUTOSUB_GEMINI_VOCAB_LIMIT", 100)
         terms = ", ".join(vocabulary[:limit])
         vocab_block = f"Domain vocabulary / spellings to preserve when spoken: {terms}.\n"
 
@@ -474,10 +505,14 @@ def _transcribe_chunk_with_retries(
     last_exc: Exception | None = None
     attempt = 0
     rate_waits = 0
+    max_rate_waits = _env_int("AUTOSUB_GEMINI_RATE_LIMIT_WAITS", DEFAULT_RATE_LIMIT_WAITS, minimum=0)
     while attempt < MAX_CHUNK_ATTEMPTS:
         attempt += 1
         client = _make_client(project_id, location)
         t0 = time.monotonic()
+        # Filled once the stream completes, so an attempt that then fails validation is counted too:
+        # its tokens were billed all the same.
+        usage: dict[str, int] = {}
         try:
             logger.info(
                 "Gemini chunk %d/%d [%.1fs - %.1fs] starting (attempt %d/%d)...",
@@ -488,18 +523,16 @@ def _transcribe_chunk_with_retries(
                 attempt,
                 MAX_CHUNK_ATTEMPTS,
             )
-            usage: dict[str, int] = {}
-            utterances = _call_gemini_stream(
-                client=client,
-                model_name=model_name,
-                audio_bytes=audio_bytes,
-                prompt=prompt,
-                chunk_duration=chunk_duration,
-                annotated=annotated,
-                usage=usage,
-            )
-            if usage_out is not None:
-                usage_out.update(usage)
+            with _request_slot():
+                utterances = _call_gemini_stream(
+                    client=client,
+                    model_name=model_name,
+                    audio_bytes=audio_bytes,
+                    prompt=prompt,
+                    chunk_duration=chunk_duration,
+                    annotated=annotated,
+                    usage=usage,
+                )
             elapsed = time.monotonic() - t0
             logger.info(
                 "Gemini chunk %d/%d finished in %.1fs (%d segments).",
@@ -539,7 +572,7 @@ def _transcribe_chunk_with_retries(
                     f"Gemini chunk {chunk_idx + 1}: daily request quota used up ({exc}). "
                     "Rerun after the quota resets; finished chunks are checkpointed."
                 ) from exc
-            if _is_rate_limit(exc) and rate_waits < MAX_RATE_LIMIT_WAITS:
+            if _is_rate_limit(exc) and rate_waits < max_rate_waits:
                 rate_waits += 1
                 attempt -= 1  # a per-minute cap isn't the chunk's fault
                 logger.warning(
@@ -548,7 +581,7 @@ def _transcribe_chunk_with_retries(
                     chunk_count,
                     RATE_LIMIT_WAIT_SECONDS,
                     rate_waits,
-                    MAX_RATE_LIMIT_WAITS,
+                    max_rate_waits,
                 )
                 time.sleep(RATE_LIMIT_WAIT_SECONDS)
                 continue
@@ -563,6 +596,9 @@ def _transcribe_chunk_with_retries(
             if attempt < MAX_CHUNK_ATTEMPTS:
                 time.sleep(min(20.0, 4.0 * attempt))
         finally:
+            if usage_out is not None:
+                for key, count in usage.items():
+                    usage_out[key] = usage_out.get(key, 0) + count
             try:
                 client.close()
             except Exception:
@@ -678,10 +714,17 @@ def transcribe_file(
                 failures: list[BaseException] = []
                 for future in as_completed(futures):
                     idx, start, end = futures[future]
+                    if future.cancelled():
+                        continue
                     try:
                         segs = future.result()
                     except Exception as exc:  # keep checkpointing the chunks that did finish
                         failures.append(exc)
+                        if isinstance(exc, GeminiDailyQuotaError):
+                            # Out of quota or credit: queued chunks would only fail the same way.
+                            # Chunks already running still finish and are checkpointed.
+                            for pending in futures:
+                                pending.cancel()
                         continue
                     chunk_segments[idx] = segs
                     if usage_by_idx[idx]:

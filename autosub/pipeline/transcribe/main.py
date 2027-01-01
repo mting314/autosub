@@ -2,6 +2,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 import logging
+import os
 from pathlib import Path
 from typing import Any, Sequence, cast
 from uuid import uuid4
@@ -307,9 +308,13 @@ def _transcribe_time_range(
                 metadata=whisper_result.metadata,
             )
 
-        if not project_id:
+        # An AI Studio key reaches Gemini without a GCP project; Chirp always needs one.
+        uses_api_key = transcription_backend == "gemini" and bool(
+            os.environ.get(gemini_backend.GEMINI_API_KEY_ENV, "").strip()
+        )
+        if not project_id and not uses_api_key:
             raise ValueError("GOOGLE_CLOUD_PROJECT is not set in the environment.")
-        project_id_str = project_id
+        project_id_str = project_id or ""
 
         if transcription_backend == "gemini":
             gemini_result = gemini_backend.transcribe_file(
@@ -641,14 +646,23 @@ def transcribe(
     words_data: list[TranscribedWord] = []
     segments_data: list[TranscriptionSegment] = []
     metadata: TranscriptionMetadata | None = None
+    usages: list[dict[str, int]] = []
     for segment in normalized_ranges:
         segment_result = segment_results.get(segment.index)
         if segment_result is None:
             continue
         words_data.extend(segment_result.words)
         segments_data.extend(segment_result.segments)
-        if metadata is None and segment_result.metadata is not None:
-            metadata = segment_result.metadata
+        if segment_result.metadata is not None:
+            if metadata is None:
+                metadata = segment_result.metadata
+            if segment_result.metadata.usage:
+                usages.append(segment_result.metadata.usage)
+    if metadata is not None and len(usages) > 1:
+        # Each range reports its own tokens; the transcript carries the total.
+        metadata = metadata.model_copy(
+            update={"usage": {k: sum(u.get(k, 0) for u in usages) for k in {k for u in usages for k in u}}}
+        )
 
     words_data.sort(key=lambda word: (word.start_time, word.end_time))
     segments_data.sort(key=lambda segment: (segment.start_time, segment.end_time))
