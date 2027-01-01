@@ -134,6 +134,42 @@ def test_fix_does_not_change_other_lines_or_mask_pending_review(tmp_path):
     assert "0:17:48.34" not in ass.read_text()
 
 
+def test_a_refused_cut_is_reported_and_does_not_block_other_cuts(tmp_path):
+    # A third speaker cuts in before Minori resumes, so the held-bar rule does not
+    # apply, and ending "Like..." at 17:48.16 would open a 180ms flash gap before
+    # Minori's next line. A valid handoff a minute later must still be fixed.
+    ass = episode(tmp_path)
+    with ass.open("a") as out:
+        out.write(
+            "\nDialogue: 0,0:17:48.25,0:17:49.00,Alias,host,0,0,0,,Hm?"
+            "\nDialogue: 0,0:17:48.34,0:17:52.00,Minori,host,0,0,0,,Continuing"
+            "\n" + FIRST.replace("17:", "18:") + "\n" + SECOND.replace("17:", "18:")
+        )
+    with (tmp_path / "speaker_map.toml").open("a") as out:
+        out.write('[speakers."2"]\nname="Alias"\nslot=3\n')
+    words = [
+        *WORDS,
+        *(
+            dict(w, start_time=w["start_time"] + 60, end_time=w["end_time"] + 60)
+            for w in WORDS
+        ),
+    ]
+    (tmp_path / "Episode 72_transcript.json").write_text(json.dumps({"words": words}))
+
+    audit = qa_turns(ass)
+    assert [(t["line"], t["status"]) for t in audit["turns"]] == [
+        (4, "review"),
+        (7, "fixable"),
+    ]
+    assert audit["turns"][0]["reason"] == "would introduce a display violation"
+
+    result = qa_turns(ass, fix=True)
+    assert [t["status"] for t in result["turns"]] == ["review", "fixed"]
+    text = ass.read_text()
+    assert "0:17:47.58,0:17:48.34" in text  # refused cut left as it was
+    assert "0:18:47.58,0:18:48.16" in text  # the valid cut still landed
+
+
 def test_pipeline_flags_and_repairs_the_same_turn():
     cues = [
         SubtitleCue(

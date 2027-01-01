@@ -9,6 +9,7 @@ from autosub.core.schemas import SubtitleCue, TranscriptionResult
 from autosub.core.speaker_map import build_slot_lookup, load_speaker_map
 from autosub.core.utils import parse_timestamp
 from autosub.pipeline.format.timing import check_display_invariants, quick_turns
+from autosub.pipeline.translate.linebreak import strip_tags
 
 
 def _read_dialogue(lines: list[str], slots: dict[str, int]) -> list[SubtitleCue]:
@@ -20,7 +21,7 @@ def _read_dialogue(lines: list[str], slots: dict[str, int]) -> list[SubtitleCue]
         if len(fields) != 10:
             raise ValueError(f"Malformed ASS dialogue on line {number}")
         start, end, style = (field.strip() for field in fields[1:4])
-        text = re.sub(r"\{[^}]*\}", "", fields[9]).replace(r"\N", " ").strip()
+        text = strip_tags(fields[9]).replace(r"\N", " ").strip()
         if style not in slots or not text or re.search(r"\\p[1-9]", fields[9]):
             continue
         if not all(
@@ -94,9 +95,16 @@ def qa_turns(
             items, speaker_map=speakers, min_duration_ms=min_duration_ms
         )
 
+    def new_violations(candidate: list[str]) -> set[tuple[str, str]]:
+        # Keyed by kind and cue, not the message: widening a gap that is already
+        # reported is not a new problem, a gap that did not exist before is.
+        after = check(_read_dialogue(candidate, slots))
+        return {(v.kind, v.cue_id) for v in after} - known
+
     issues = check(cues)
     confirmed = {v.cue_id for v in issues if v.kind == "handoff"}
     display = [v for v in issues if v.kind != "handoff"]
+    known = {(v.kind, v.cue_id) for v in display}
     findings = []
     for left, right in quick_turns(cues, slots):
         i, j = int(left.id), int(right.id)
@@ -130,23 +138,30 @@ def qa_turns(
         elif len(left.final_text or "") * 1000 > 30 * duration:
             reason = "would exceed 30 characters per second"
         else:
-            reason = "trailing padding"
-            finding["status"] = "fixed" if fix else "fixable"
-            if fix:
-                parts = lines[i - 1].split(",", 3)
-                parts[2] = parts[2].replace(parts[2].strip(), cut_stamp)
-                lines[i - 1] = ",".join(parts)
+            # Validate each cut on its own serialized result, in the audit too, so
+            # "fixable" means --fix will apply it and one refused cut never holds
+            # back the others. A shortened end can reopen a flash gap in the
+            # first speaker's bar, even with the other bar occupied.
+            parts = lines[i - 1].split(",", 3)
+            parts[2] = parts[2].replace(parts[2].strip(), cut_stamp)
+            trial = [*lines[: i - 1], ",".join(parts), *lines[i:]]
+            if new_violations(trial):
+                reason = "would introduce a display violation"
+            else:
+                reason = "trailing padding"
+                finding["status"] = "fixed" if fix else "fixable"
+                if fix:
+                    lines = trial
         findings.append({**finding, "reason": reason})
 
     if fix and any(f["status"] == "fixed" for f in findings):
-        # Validate the serialized result. A shortened end can reopen a flash
-        # gap in the first speaker's bar, even with the other bar occupied.
-        after = check(_read_dialogue(lines, slots))
-        if set(after) - set(display):
+        # Accepted cuts were each checked against the cuts before them, so this
+        # should never fire; it guards the file against a logic error.
+        if new_violations(lines):
             raise ValueError(
                 "Proposed cuts introduce display violations. ASS unchanged."
             )
-        display = after
+        display = check(_read_dialogue(lines, slots))
         with tempfile.TemporaryDirectory(dir=ass.parent) as tmp:
             replacement = Path(tmp) / ass.name
             replacement.write_bytes("".join(lines).encode("utf-8"))
