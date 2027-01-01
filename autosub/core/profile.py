@@ -177,13 +177,18 @@ def _merge_profiles(
     base: dict[str, dict], override: dict[str, dict]
 ) -> dict[str, dict]:
     transcribe = _merge_stage_section(base["transcribe"], override["transcribe"])
-    # Unlike prompt fragments, a child's vocab leads: its terms are the most specific,
-    # so a vocab limit (Gemini's AUTOSUB_GEMINI_VOCAB_LIMIT) trims the parent's long
-    # tail rather than the show's own words.
-    transcribe["vocab"] = [
-        *override["transcribe"].get("vocab", []),
-        *base["transcribe"].get("vocab", []),
-    ]
+    # Unlike prompt fragments, a profile's own vocab leads what it inherits, so a vocab
+    # limit (Gemini's AUTOSUB_GEMINI_VOCAB_LIMIT) trims inherited terms before the
+    # show's own words. With several extends, a later base's terms (and its parents')
+    # lead an earlier base's. A repeated term keeps only its first place.
+    transcribe["vocab"] = list(
+        dict.fromkeys(
+            [
+                *override["transcribe"].get("vocab", []),
+                *base["transcribe"].get("vocab", []),
+            ]
+        )
+    )
     return {
         "transcribe": transcribe,
         "format": _merge_format_stage(base["format"], override["format"]),

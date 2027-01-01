@@ -658,10 +658,11 @@ def transcribe(
                 metadata = segment_result.metadata
             if segment_result.metadata.usage:
                 usages.append(segment_result.metadata.usage)
-    if metadata is not None and len(usages) > 1:
+    if metadata is not None and usages:
         # Each range reports its own tokens; the transcript carries the total.
+        keys = {key for usage in usages for key in usage}
         metadata = metadata.model_copy(
-            update={"usage": {k: sum(u.get(k, 0) for u in usages) for k in {k for u in usages for k in u}}}
+            update={"usage": {key: sum(usage.get(key, 0) for usage in usages) for key in keys}}
         )
 
     words_data.sort(key=lambda word: (word.start_time, word.end_time))

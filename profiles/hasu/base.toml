@@ -5,7 +5,8 @@
 # framing (prompt, corners, cast) belongs in the profile for that show:
 #
 #   hasu/base
-#    └── hasu/withmeets   the members' own 3D livestreams in the Link! Like! LoveLive! app
+#    ├── hasu/withmeets   the members' own 3D livestreams in the Link! Like! LoveLive! app
+#    └── hasu/feslive     the Fes×LIVE concerts' MC segments
 #
 # English forms follow the Hasu-KO fan translation of the activity records (the most-read English
 # for the story), counted over every translated part in hasu-web-reader: Cerise Bouquet 98,

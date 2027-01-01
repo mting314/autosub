@@ -48,6 +48,12 @@ def test_a_bad_env_value_does_not_break_importing_the_backend(monkeypatch):
 
 def test_requests_share_one_process_wide_cap(monkeypatch):
     monkeypatch.setenv("AUTOSUB_GEMINI_CONCURRENCY", "2")
+    monkeypatch.setattr(gemini_backend, "_request_semaphore", None)
+    slot = gemini_backend._request_slot()
+    monkeypatch.setenv(
+        "AUTOSUB_GEMINI_CONCURRENCY", "6"
+    )  # a later read cannot split the cap
+    assert slot is gemini_backend._request_slot()
     slot = gemini_backend._request_slot()
     assert slot is gemini_backend._request_slot()
     assert slot.acquire(blocking=False) and slot.acquire(blocking=False)
@@ -160,3 +166,32 @@ def test_api_key_needs_no_project_and_usage_sums_across_ranges(tmp_path, monkeyp
         "thoughts": 3,
         "uncounted_chunks": 0,
     }
+
+
+def _per_minute_429(**_):
+    raise _ApiError(
+        429, "429 RESOURCE_EXHAUSTED. Quota exceeded for requests per minute."
+    )
+
+
+def test_vertex_429_keeps_the_short_backoff(tmp_path, monkeypatch, no_network):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(gemini_backend, "_call_gemini_stream", _per_minute_429)
+    with pytest.raises(RuntimeError, match="after 3 attempts"):
+        _retry_chunk(tmp_path)
+    assert no_network == [4.0, 8.0]
+
+
+def test_free_tier_429_waits_out_the_minute(tmp_path, monkeypatch, no_network):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    calls = []
+
+    def stream(**kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            _per_minute_429()
+        return []
+
+    monkeypatch.setattr(gemini_backend, "_call_gemini_stream", stream)
+    _retry_chunk(tmp_path)
+    assert no_network == [gemini_backend.RATE_LIMIT_WAIT_SECONDS]

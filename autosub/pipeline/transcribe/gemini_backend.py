@@ -64,24 +64,27 @@ def _env_int(name: str, default: int, minimum: int = 1) -> int:
 
 def _max_concurrent_chunks() -> int:
     """AUTOSUB_GEMINI_CONCURRENCY, else 2 with an API key (low per-minute caps) or 6 on Vertex."""
-    default = (
-        FREE_TIER_CONCURRENT_CHUNKS
-        if os.environ.get(GEMINI_API_KEY_ENV, "").strip()
-        else MAX_CONCURRENT_GEMINI_CHUNKS
-    )
+    default = FREE_TIER_CONCURRENT_CHUNKS if _uses_api_key() else MAX_CONCURRENT_GEMINI_CHUNKS
     return _env_int("AUTOSUB_GEMINI_CONCURRENCY", default)
 
 
 # Requests in flight are capped process-wide, not per transcribe_file call: time ranges transcribe in
-# parallel, and the free tier's per-minute cap is per key.
-_request_slots: dict[int, threading.BoundedSemaphore] = {}
-_request_slots_lock = threading.Lock()
+# parallel, and the free tier's per-minute cap is per key. One semaphore, sized on first use (after
+# .env is loaded), so the cap can never split into several.
+_request_semaphore: threading.BoundedSemaphore | None = None
+_request_semaphore_lock = threading.Lock()
 
 
 def _request_slot() -> threading.BoundedSemaphore:
-    cap = _max_concurrent_chunks()
-    with _request_slots_lock:
-        return _request_slots.setdefault(cap, threading.BoundedSemaphore(cap))
+    global _request_semaphore
+    with _request_semaphore_lock:
+        if _request_semaphore is None:
+            _request_semaphore = threading.BoundedSemaphore(_max_concurrent_chunks())
+        return _request_semaphore
+
+
+def _uses_api_key() -> bool:
+    return bool(os.environ.get(GEMINI_API_KEY_ENV, "").strip())
 
 
 class GeminiDailyQuotaError(RuntimeError):
@@ -572,7 +575,9 @@ def _transcribe_chunk_with_retries(
                     f"Gemini chunk {chunk_idx + 1}: daily request quota used up ({exc}). "
                     "Rerun after the quota resets; finished chunks are checkpointed."
                 ) from exc
-            if _is_rate_limit(exc) and rate_waits < max_rate_waits:
+            # The minute-long wait is for the free tier's per-minute cap. On Vertex a 429 is
+            # brief shared-quota pressure and keeps the ordinary short backoff below.
+            if _uses_api_key() and _is_rate_limit(exc) and rate_waits < max_rate_waits:
                 rate_waits += 1
                 attempt -= 1  # a per-minute cap isn't the chunk's fault
                 logger.warning(
@@ -640,11 +645,19 @@ def transcribe_file(
     }
 
     logger.info(
-        "Gemini (%s) transcription planned %d chunk(s) across %.1fs of audio.",
+        "Gemini (%s) transcription planned %d chunk(s) across %.1fs of audio, via %s.",
         model_name,
         len(planned),
         duration,
+        f"the Gemini Developer API ({GEMINI_API_KEY_ENV} is set)" if _uses_api_key() else "Vertex AI",
     )
+    vocab_limit = _env_int("AUTOSUB_GEMINI_VOCAB_LIMIT", 100)
+    if vocabulary and len(vocabulary) > vocab_limit:
+        logger.warning(
+            "Gemini gets the first %d of %d vocabulary terms; raise AUTOSUB_GEMINI_VOCAB_LIMIT to send the rest.",
+            vocab_limit,
+            len(vocabulary),
+        )
 
     if checkpoint_dir is not None:
         checkpoint_dir.mkdir(parents=True, exist_ok=True)
