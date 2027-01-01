@@ -207,7 +207,7 @@ def load_nlp():
     Cached because loading the model costs ~1s and every line needs it.
     """
     try:
-        import spacy
+        import spacy  # type: ignore[missing-import]
 
         return spacy.load("en_core_web_sm")
     except Exception as exc:

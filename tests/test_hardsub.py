@@ -172,7 +172,7 @@ def test_bundled_font_next_to_ass_adds_fontsdir(tmp_path, monkeypatch):
 
     burn = next(c for c in calls if "-vf" in c)
     vf = burn[burn.index("-vf") + 1]
-    assert f"fontsdir={tmp_path}" in vf
+    assert f"fontsdir={hs._escape_filter_path(tmp_path)}" in vf
 
 
 def test_no_bundled_font_omits_fontsdir(tmp_path, monkeypatch):
